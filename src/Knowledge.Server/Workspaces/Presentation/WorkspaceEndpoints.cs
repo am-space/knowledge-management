@@ -46,6 +46,7 @@ public static class WorkspaceEndpoints
 
         if (errors.Count != 0)
         {
+            await service.AuthorizeListAsync(cancellationToken);
             return ArticleProblems.Validation(context, errors);
         }
 

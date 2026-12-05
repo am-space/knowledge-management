@@ -6,4 +6,6 @@ public sealed class WorkspaceAccessDeniedException : Exception
         : base("The active workspace could not be resolved.")
     {
     }
+
+    internal bool MissingTrustedActor { get; init; }
 }

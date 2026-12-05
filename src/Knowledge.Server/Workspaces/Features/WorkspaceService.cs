@@ -14,6 +14,11 @@ public sealed class WorkspaceService(
     public const int MaximumPageSize = 100;
     public const int MaximumCursorLength = 2048;
 
+    private static readonly JsonSerializerOptions CursorJsonOptions = new()
+    {
+        RespectRequiredConstructorParameters = true,
+    };
+
     public async Task<WorkspaceResult> CreateAsync(
         string? name,
         CancellationToken cancellationToken = default)
@@ -59,14 +64,7 @@ public sealed class WorkspaceService(
         string? cursor = null,
         CancellationToken cancellationToken = default)
     {
-        var actorId = GetActorId();
-        var defaultWorkspaceId = actorContext.DefaultWorkspaceId;
-        if (defaultWorkspaceId == Guid.Empty ||
-            !await IsOwnerAsync(defaultWorkspaceId, actorId, cancellationToken))
-        {
-            throw new WorkspaceAccessDeniedException();
-        }
-
+        var (actorId, defaultWorkspaceId) = await AuthorizeListAsync(cancellationToken);
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
         if (pageSize is < 1 or > MaximumPageSize)
         {
@@ -108,6 +106,20 @@ public sealed class WorkspaceService(
             : null;
 
         return new WorkspacePageResult(new WorkspacePage(workspaces, nextCursor, defaultWorkspaceId));
+    }
+
+    internal async Task<(Guid ActorId, Guid DefaultWorkspaceId)> AuthorizeListAsync(
+        CancellationToken cancellationToken)
+    {
+        var actorId = GetActorId();
+        var defaultWorkspaceId = actorContext.DefaultWorkspaceId;
+        if (defaultWorkspaceId == Guid.Empty ||
+            !await IsOwnerAsync(defaultWorkspaceId, actorId, cancellationToken))
+        {
+            throw new WorkspaceAccessDeniedException();
+        }
+
+        return (actorId, defaultWorkspaceId);
     }
 
     public async Task<WorkspaceInfo?> GetAsync(
@@ -199,7 +211,9 @@ public sealed class WorkspaceService(
     private Guid GetActorId()
     {
         var actorId = actorContext.ActorId;
-        return actorId != Guid.Empty ? actorId : throw new WorkspaceAccessDeniedException();
+        return actorId != Guid.Empty
+            ? actorId
+            : throw new WorkspaceAccessDeniedException { MissingTrustedActor = true };
     }
 
     private static Dictionary<string, string[]>? ValidateName(string? name)
@@ -222,7 +236,7 @@ public sealed class WorkspaceService(
         new(workspace.Id, workspace.Name, workspace.CreatedAt, workspace.CreatedBy);
 
     private static string WriteCursor(CursorState state) =>
-        Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(state))
+        Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(state, CursorJsonOptions))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     private static bool TryReadCursor(
@@ -241,7 +255,7 @@ public sealed class WorkspaceService(
 
             var base64 = cursor.Replace('-', '+').Replace('_', '/');
             base64 = base64.PadRight((base64.Length + 3) / 4 * 4, '=');
-            state = JsonSerializer.Deserialize<CursorState>(Convert.FromBase64String(base64));
+            state = JsonSerializer.Deserialize<CursorState>(Convert.FromBase64String(base64), CursorJsonOptions);
             return state is { Version: 1, Operation: "workspaces" } &&
                 state.ActorId == actorId && state.PageSize == pageSize &&
                 state.Id != Guid.Empty && state.CreatedAt.Offset == TimeSpan.Zero;

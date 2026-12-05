@@ -6,7 +6,7 @@ public sealed class UnavailableWorkspaceContext : IWorkspaceContext, ITrustedAct
 {
     public Guid WorkspaceId => throw new WorkspaceAccessDeniedException();
 
-    public Guid ActorId => throw new WorkspaceAccessDeniedException();
+    public Guid ActorId => throw new WorkspaceAccessDeniedException { MissingTrustedActor = true };
 
     public Guid DefaultWorkspaceId => throw new WorkspaceAccessDeniedException();
 }

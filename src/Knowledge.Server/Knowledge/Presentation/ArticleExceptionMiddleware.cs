@@ -19,7 +19,7 @@ public sealed class ArticleExceptionMiddleware(
 
             await next(context);
         }
-        catch (WorkspaceAccessDeniedException)
+        catch (WorkspaceAccessDeniedException exception)
         {
             if (context.Response.HasStarted)
             {
@@ -27,7 +27,7 @@ public sealed class ArticleExceptionMiddleware(
             }
 
             var result = context.Request.Path.StartsWithSegments("/api/workspaces")
-                ? WorkspaceProblems.AccessDenied(context)
+                ? WorkspaceProblems.AccessDenied(context, exception.MissingTrustedActor)
                 : ArticleProblems.WorkspaceAccessDenied(context);
             await result.ExecuteAsync(context);
         }

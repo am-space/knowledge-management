@@ -2,9 +2,9 @@ namespace Knowledge.Server.Workspaces.Presentation;
 
 internal static class WorkspaceProblems
 {
-    public static IResult AccessDenied(HttpContext context) => Results.Problem(
+    public static IResult AccessDenied(HttpContext context, bool missingTrustedActor) => Results.Problem(
         type: "urn:knowledge:problem:workspace-access-denied",
-        title: "A trusted actor is required.",
+        title: missingTrustedActor ? "A trusted actor is required." : "Workspace access denied.",
         statusCode: StatusCodes.Status403Forbidden,
         extensions: Extensions(context));
 

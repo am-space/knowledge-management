@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Workspaces.Domain;
 using Knowledge.Server.Workspaces.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -139,6 +141,27 @@ public sealed class WorkspaceEndpointTests
     }
 
     [Fact]
+    public async Task WorkspaceList_RejectsCursorWithoutCreationTimestamp()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        var created = await client.PostAsJsonAsync("/api/workspaces", new { name = "Second" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var firstPage = await ReadJsonAsync(await client.GetAsync("/api/workspaces?pageSize=1"));
+        var cursor = firstPage.RootElement.GetProperty("nextCursor").GetString();
+        Assert.NotNull(cursor);
+        var state = JsonNode.Parse(WebEncoders.Base64UrlDecode(cursor))!.AsObject();
+        Assert.True(state.Remove("CreatedAt"));
+        var incompleteCursor = WebEncoders.Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(state));
+
+        var problem = await AssertProblemAsync(
+            await client.GetAsync($"/api/workspaces?pageSize=1&cursor={incompleteCursor}"),
+            HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+        Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("cursor", out _));
+    }
+
+    [Fact]
     public async Task WorkspaceList_DeniesMissingDefaultMembership_ButExplicitOwnedGetWorks()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -156,8 +179,13 @@ public sealed class WorkspaceEndpointTests
             await db.SaveChangesAsync();
         }
 
-        await AssertProblemAsync(await client.GetAsync("/api/workspaces"),
-            HttpStatusCode.Forbidden, "urn:knowledge:problem:workspace-access-denied");
+        foreach (var query in new[] { "", "?cursor=x&cursor=y" })
+        {
+            var problem = await AssertProblemAsync(await client.GetAsync($"/api/workspaces{query}"),
+                HttpStatusCode.Forbidden, "urn:knowledge:problem:workspace-access-denied");
+            Assert.Equal("Workspace access denied.", problem.RootElement.GetProperty("title").GetString());
+        }
+
         var explicitGet = await client.GetAsync($"/api/workspaces/{secondId:D}");
         Assert.Equal(HttpStatusCode.OK, explicitGet.StatusCode);
     }
@@ -170,6 +198,7 @@ public sealed class WorkspaceEndpointTests
         foreach (var response in new[]
         {
             await client.GetAsync("/api/workspaces"),
+            await client.GetAsync("/api/workspaces?cursor=x&cursor=y"),
             await client.PostAsJsonAsync("/api/workspaces", new { name = "Denied" }),
             await client.GetAsync($"/api/workspaces/{Guid.NewGuid():D}"),
         })

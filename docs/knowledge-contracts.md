@@ -215,7 +215,8 @@ still applies):
 List returns only owned workspaces. `defaultWorkspaceId` identifies the authorized bootstrapped
 workspace on every page, even when its item is on another page. If that default can no longer be
 authorized, list returns the workspace-access-denied `403` instead of exposing an unauthorized ID
-or choosing another default. Explicit owned-workspace operations do not depend on default selection.
+or choosing another default. This problem uses the title `Workspace access denied.` Explicit
+owned-workspace operations do not depend on default selection.
 
 `name` is a required non-null string, trimmed using the existing domain whitespace rules, with
 1–200 UTF-16 code units after trimming. Duplicate names are allowed; IDs distinguish workspaces.
@@ -351,10 +352,8 @@ Thus a missing workspace and another owner's workspace have indistinguishable re
 an Article or cursor from elsewhere is also supplied. Never return a revision-conflict version from
 outside the authorized workspace.
 
-For workspace list/create, a missing trusted actor uses the same workspace-access-denied status and
-problem type, with the neutral title `A trusted actor is required.` These operations do not require
-an active workspace, so they must not use the legacy active-workspace title. Existing legacy Article
-routes retain their current title and response contract.
+Workspace operations use the title `A trusted actor is required.` when the trusted actor is missing.
+Existing legacy Article routes retain their current title and response contract.
 
 Responses expose only the documented workspace, scoped Article, summary, page, and error fields.
 Validation messages describe the rule without echoing names, content, or cursors. Extend the shipped
