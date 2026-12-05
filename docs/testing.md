@@ -46,13 +46,13 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | No-login local owner/workspace bootstrap and repeat initialization | `LocalWorkspaceInitializerTests`, Chromium readiness and first create |
 | Create, exact Markdown preview, reopen after browser reload, edit and save | `tests/Knowledge.E2E.Tests/articles.spec.js` |
 | Real conflicting writer, draft retained, canceled discard, reload, empty-body save | Same Chromium workflow, plus focused `App.test.tsx` cases |
-| Existing root discovery, workspace create/rename/switch, nested creation beyond the first page, and reopened child after clearing storage | Second workflow in `tests/Knowledge.E2E.Tests/articles.spec.js` |
+| Workspace create/rename/switch, retained child draft, nested creation beyond the first page, and discovery after reload, storage clearing, and a fresh browser context | Second workflow in `tests/Knowledge.E2E.Tests/articles.spec.js` |
 | Immutable history, revision sequence and current pointer on both providers | `ArticleServiceTests.Lifecycle_PreservesHistoryConcurrencyAndWorkspaceIsolation` |
 | Stale version rejection and two competing writers commit exactly one revision | `ArticleServiceTests` lifecycle and concurrent-update tests on both providers |
 | Injected create/update persistence failure and cancellation leave no partial writes | `ArticleServiceTests`, `ArticleEndpointTests`, and `KnowledgeMigrationTests` |
 | Two workspaces cannot read or update each other's Articles | Application tests on both providers; HTTP tests with two persisted owners/workspaces and unchanged-data checks |
 | Database rejects self-parenting and cross-workspace parent, revision, and current-pointer references | `KnowledgeNodeTests` and `KnowledgeMigrationTests` on SQLite and PostgreSQL |
-| Provider migrations preserve existing root IDs, provenance, immutable revisions and current pointer and leave no pending model changes | `KnowledgeMigrationTests` on both providers |
+| Upgrades from the Milestone 1 schema preserve owner selection, root discovery, node and revision IDs, provenance, exact Markdown, revision history, and the current pointer, with no pending model changes | `KnowledgeMigrationTests` on both providers |
 | HTTP success/error shapes, validation, cancellation and denied hosted context | `ArticleEndpointTests` |
 | Content-bearing database failures produce safe logs and generic responses | `ArticleEndpointTests.PersistenceFailure_RedactsLogsAndResponseAndRollsBack`; middleware unit tests |
 | Workspace and Article navigation races, draft safety, continuation retry, and unavailable storage | `src/Knowledge.Web/src/App.test.tsx` |
@@ -60,19 +60,21 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
 | Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
+| Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
 implement PostgreSQL row-level security. Legacy Article HTTP tests inject a trusted second workspace
 at the host boundary; legacy requests cannot choose a workspace. This is not hosted authentication
 coverage.
 
-## Milestone 2 contract review and required coverage
+## Milestone 2 contract and exit evidence
 
 [Issue #21](https://github.com/am-space/knowledge-management/issues/21) specifies the
 [new contracts](knowledge-contracts.md#milestone-2-workspaces-and-navigation-contract) and
 [browser behavior](frontend.md#workspace-selection-and-article-navigation).
-The scenario walkthrough below records expected results. Executable evidence for the backend and
-browser appears above. Issue #25 tracks milestone-wide verification.
+The [archived Milestone 2 plan](archive/milestone-2-navigation-workspaces-plan.md#exit-criteria-and-review-evidence)
+maps the parent criteria to tests and delivery PRs. The contract walkthrough below records the
+expected results for individual scenarios.
 
 | #21 criterion / scenario | Required result |
 | --- | --- |
@@ -94,12 +96,11 @@ browser appears above. Issue #25 tracks milestone-wide verification.
 | AC-006: Dirty draft, failed/conflicting save, A → B → A | Cancel preserves exact draft and scope; saves cannot retarget; obsolete callbacks cannot update the active editor/tree, even after returning to A |
 | AC-007: Durable decision and references | ADR-0005 extends new-route selection while ADR-0004 remains unchanged; contracts, local-mode, frontend, schema guidance, and index agree on implemented vs pending behavior |
 
-Exact HTTP tests must assert success fields, null/omitted distinctions, canonical IDs, scoped
-Location values, Problem Details types and extensions, and error privacy. Both-provider tests must
-cover persisted ownership, foreign-workspace rejection, rollback, cursor ties, parent constraints,
-and upgrade data preservation. Hosted PostgreSQL requests remain denied without a trusted context.
-Chromium must verify fresh/cleared-storage discovery, pagination, nested creation/reload, workspace
-selection, and draft protection through real HTTP and SQLite.
+HTTP tests assert success fields, null/omitted distinctions, canonical IDs, scoped Location
+values, Problem Details types and extensions, and error privacy. Both-provider tests cover
+persisted ownership, foreign-workspace rejection, rollback, cursor ties, parent constraints, and
+upgrade data preservation. Hosted PostgreSQL requests remain denied without a trusted context.
+Chromium exercises the integrated navigation and draft flow through real HTTP and SQLite.
 
 ## Test boundaries
 

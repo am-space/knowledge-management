@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Knowledge.Server.Infrastructure.Persistence;
+using Knowledge.Server.Knowledge.Domain;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Domain;
 using Knowledge.Server.Workspaces.Infrastructure;
@@ -220,6 +221,82 @@ public sealed class ArticleEndpointTests
         {
             await AssertProblemAsync(response, HttpStatusCode.Forbidden, "urn:knowledge:problem:workspace-access-denied");
         }
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead(PersistenceProvider provider)
+    {
+        var firstId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var gate = new ChildSaveGate(firstId);
+        await using var factory = new ArticleApiFactory(provider: provider, saveInterceptor: gate);
+        using var firstClient = factory.CreateClient();
+        using var secondClient = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+
+        var firstPath = $"/api/workspaces/{firstId:D}/articles";
+        using var parentResponse = await firstClient.PostAsJsonAsync(firstPath,
+            new { title = "First root", contentMarkdown = "First workspace content" });
+        Assert.Equal(HttpStatusCode.Created, parentResponse.StatusCode);
+        using var parent = await ReadJsonAsync(parentResponse);
+        var parentId = parent.RootElement.GetProperty("id").GetGuid();
+
+        using var workspaceResponse = await secondClient.PostAsJsonAsync("/api/workspaces", new { name = "Second" });
+        Assert.Equal(HttpStatusCode.Created, workspaceResponse.StatusCode);
+        using var workspace = await ReadJsonAsync(workspaceResponse);
+        var secondId = workspace.RootElement.GetProperty("id").GetGuid();
+        var secondWorkspacePath = $"/api/workspaces/{secondId:D}";
+        var secondPath = $"{secondWorkspacePath}/articles";
+        using var secondRootResponse = await secondClient.PostAsJsonAsync(secondPath,
+            new { title = "Second root", contentMarkdown = "Second workspace content" });
+        Assert.Equal(HttpStatusCode.Created, secondRootResponse.StatusCode);
+        using var secondRoot = await ReadJsonAsync(secondRootResponse);
+        var secondRootId = secondRoot.RootElement.GetProperty("id").GetGuid();
+
+        var pendingChild = firstClient.PostAsJsonAsync(firstPath,
+            new { title = "First child", contentMarkdown = "Nested in the first workspace", parentId });
+        try
+        {
+            await gate.SaveEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            using var selected = await secondClient.GetAsync(secondWorkspacePath, timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, selected.StatusCode);
+            using var selectedWorkspace = await ReadJsonAsync(selected);
+            Assert.Equal(secondId, selectedWorkspace.RootElement.GetProperty("id").GetGuid());
+
+            using var rootsResponse = await secondClient.GetAsync(secondPath, timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, rootsResponse.StatusCode);
+            using var roots = await ReadJsonAsync(rootsResponse);
+            var root = Assert.Single(roots.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal(secondRootId, root.GetProperty("id").GetGuid());
+            Assert.Equal(secondId, root.GetProperty("workspaceId").GetGuid());
+
+            using var read = await secondClient.GetAsync($"{secondPath}/{secondRootId:D}", timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            using var article = await ReadJsonAsync(read);
+            Assert.Equal("Second workspace content", CurrentRevision(article).GetProperty("contentMarkdown").GetString());
+            Assert.False(pendingChild.IsCompleted);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using var childResponse = await pendingChild.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.Created, childResponse.StatusCode);
+        using var child = await ReadJsonAsync(childResponse);
+        var childId = child.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal(firstId, child.RootElement.GetProperty("workspaceId").GetGuid());
+        Assert.Equal(parentId, child.RootElement.GetProperty("parentId").GetGuid());
+
+        using var childrenResponse = await firstClient.GetAsync($"{firstPath}?parentId={parentId:D}");
+        Assert.Equal(HttpStatusCode.OK, childrenResponse.StatusCode);
+        using var children = await ReadJsonAsync(childrenResponse);
+        Assert.Equal(childId, Assert.Single(children.RootElement.GetProperty("items").EnumerateArray())
+            .GetProperty("id").GetGuid());
     }
 
     [Fact]
@@ -589,10 +666,12 @@ public sealed class ArticleEndpointTests
         public ArticleApiFactory(
             IWorkspaceContext? workspaceContext = null,
             string? databasePath = null,
-            PersistenceProvider provider = PersistenceProvider.Sqlite)
+            PersistenceProvider provider = PersistenceProvider.Sqlite,
+            SaveChangesInterceptor? saveInterceptor = null)
         {
             this.workspaceContext = workspaceContext;
             this.provider = provider;
+            SaveInterceptor = saveInterceptor;
             ownsDatabase = databasePath is null;
             DatabasePath = databasePath ?? Path.Combine(
                 Path.GetTempPath(),
@@ -602,6 +681,8 @@ public sealed class ArticleEndpointTests
         public string DatabasePath { get; }
 
         public CapturedLogs Logs { get; } = new();
+
+        private SaveChangesInterceptor? SaveInterceptor { get; }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -615,6 +696,12 @@ public sealed class ArticleEndpointTests
                 builder.UseSetting("Persistence:PostgreSqlConnectionString", connectionString);
                 builder.ConfigureServices(services =>
                 {
+                    if (SaveInterceptor is not null)
+                    {
+                        services.AddDbContext<PostgreSqlKnowledgeDbContext>(options =>
+                            options.AddInterceptors(SaveInterceptor));
+                    }
+
                     services.AddScoped<LocalWorkspaceContext>();
                     services.AddScoped<IWorkspaceContext>(sp => sp.GetRequiredService<LocalWorkspaceContext>());
                     services.AddScoped<ITrustedActorContext>(sp => sp.GetRequiredService<LocalWorkspaceContext>());
@@ -633,8 +720,14 @@ public sealed class ArticleEndpointTests
             {
                 services.AddSingleton<CancellationProbeInterceptor>();
                 services.AddDbContext<SqliteKnowledgeDbContext>((serviceProvider, options) =>
+                {
                     options.AddInterceptors(
-                        serviceProvider.GetRequiredService<CancellationProbeInterceptor>()));
+                        serviceProvider.GetRequiredService<CancellationProbeInterceptor>());
+                    if (SaveInterceptor is not null)
+                    {
+                        options.AddInterceptors(SaveInterceptor);
+                    }
+                });
 
                 if (workspaceContext is not null)
                 {
@@ -676,6 +769,32 @@ public sealed class ArticleEndpointTests
             }
 
             GC.SuppressFinalize(this);
+        }
+    }
+
+    private sealed class ChildSaveGate(Guid workspaceId) : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource SaveEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<KnowledgeNode>().Any(entry =>
+                entry.State == EntityState.Added &&
+                entry.Entity.WorkspaceId == workspaceId &&
+                entry.Entity.ParentId is not null))
+            {
+                SaveEntered.TrySetResult();
+                await release.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
         }
     }
 

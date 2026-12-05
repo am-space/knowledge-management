@@ -29,12 +29,12 @@ automatic knowledge maintenance remain later capabilities built on top of this f
 | --- | --- | --- |
 | Milestone 0 | Executable application, verification, and persistence foundation | [Archived plan](../archive/milestone-0-foundation-plan.md) |
 | Milestone 1 | First local vertical slice: personal workspace and revisioned article editing | [Archived plan](../archive/milestone-1-article-plan.md) |
-| Milestone 2 | Reliable local navigation and personal workspaces | [Active plan](../milestone-2-navigation-workspaces-plan.md) |
+| Milestone 2 | Reliable local navigation and personal workspaces | [Archived plan](../archive/milestone-2-navigation-workspaces-plan.md) |
 | Milestone 3 | Complete human and agent surfaces: web workspace, HTTP, MCP, and portability | This roadmap |
 | Milestone 4 | Hosted multi-user profile with authentication, membership, and deployment | This roadmap |
 
-GitHub milestones and issues track delivery status. This backlog roadmap retains future scope;
-Milestone 1 has its own archived implementation plan; Milestone 2 has an active delivery plan.
+GitHub milestones and issues track delivery status. This backlog roadmap retains future scope.
+The archived plans above record delivery evidence for Milestones 0–2.
 Milestones are delivery boundaries, not separate architectures. Each completed milestone must leave the repository in a verified and usable state.
 
 ## Milestone 0 — Executable foundation
@@ -77,8 +77,8 @@ article, edit its Markdown, save an immutable revision, and reopen it from the k
 
 ## Milestone 2 — Reliable local navigation and workspaces
 
-Approved scope and exit criteria are in the
-[active Milestone 2 plan](../milestone-2-navigation-workspaces-plan.md).
+Delivered scope and exit evidence are in the
+[archived Milestone 2 plan](../archive/milestone-2-navigation-workspaces-plan.md).
 
 - List saved Articles from the server, including roots and children, without browser-local IDs.
 - Create Articles at the root or beneath an existing Article and expand/collapse the tree.

@@ -83,10 +83,11 @@ reset the tree and fence pending reads, and stale summaries cannot overwrite a n
 
 `scripts/verify.sh --e2e` runs Chromium against Vite, ASP.NET Core, and a temporary SQLite database.
 It covers exact Markdown, immutable revision saves, a real concurrent writer, draft preservation,
-and workspace create, rename and switch. A second workflow seeds an Article through the original
-HTTP route, discovers it with fresh storage, creates a child beyond the first page, then reopens it
-through the tree after clearing storage. Component tests exercise failed and superseded requests,
-pagination, draft safety, and unavailable storage.
+and workspace creation, renaming, and switching. A second workflow seeds a root through the
+original HTTP route, creates a child beyond the first page, and verifies the tree and workspace
+preference on reload. It opens saved content from an independent browser context and again after
+clearing storage. Component tests exercise failed and superseded requests, pagination, draft safety,
+and unavailable storage.
 
 ## Client boundaries
 

@@ -137,9 +137,11 @@ or cross-workspace results.
 | Migrations | `PostgreSqlKnowledgeDbContext` history | `SqliteKnowledgeDbContext` history |
 
 Ancestor and recursive traversal, relations, keyword search, and vector search remain planned.
-Migration tests upgrade databases with existing Article history, reject model drift, and exercise
-parent, revision, and current-pointer constraints on both providers. Application queries carry
-explicit workspace predicates for read authorization.
+Migration tests upgrade both providers from the Milestone 1 schema. They verify that the original
+owner can select the same workspace and discover the same Article as a root, with the original
+revision history, exact Markdown, and current pointer. They also reject model drift and exercise
+parent, revision, and current-pointer constraints. Application queries carry explicit workspace
+predicates for read authorization. See [testing](testing.md#executable-evidence).
 
 Database constraints and indexes must reinforce domain invariants on both providers. PostgreSQL must
 not be reduced to SQLite's lowest common denominator.

@@ -25,11 +25,6 @@ material.
 
 Start new decisions from [`adr/template.md`](adr/template.md).
 
-## Active plans
-
-- [`milestone-2-navigation-workspaces-plan.md`](milestone-2-navigation-workspaces-plan.md) — reliable
-  server-backed Article navigation and local personal workspaces
-
 ## Backlog plans
 
 - [`knowledge-core-mvp-plan.md`](backlog/knowledge-core-mvp-plan.md) — roadmap from executable
@@ -48,3 +43,5 @@ Start new decisions from [`adr/template.md`](adr/template.md).
 
 - [`milestone-1-article-plan.md`](archive/milestone-1-article-plan.md) — verified local revisioned
   Article workflow, parent exit evidence, and completion record
+- [`milestone-2-navigation-workspaces-plan.md`](archive/milestone-2-navigation-workspaces-plan.md) —
+  verified server-backed Article navigation, workspace isolation, and upgrade compatibility
