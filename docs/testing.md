@@ -4,7 +4,7 @@
 restores .NET packages and the EF CLI, installs both locked npm dependency sets, and downloads
 Playwright's Chromium headless shell. Full verification builds the server, runs unit tests, lints,
 type-checks, tests and builds the frontend, runs SQLite/PostgreSQL integration tests, and executes
-the browser workflow.
+the browser workflows.
 
 ```bash
 scripts/setup.sh
@@ -25,7 +25,7 @@ npm run install-browser --prefix tests/Knowledge.E2E.Tests -- --with-deps
 | `--backend` | .NET build/compiler analysis and unit tests |
 | `--frontend` | ESLint, TypeScript, Vitest component tests, and Vite production build |
 | `--integration` | .NET build and provider/HTTP tests; Docker Compose or `KNOWLEDGE_TEST_POSTGRES` required |
-| `--e2e` | .NET build and Chromium workflow against Vite, HTTP, and a temporary SQLite database |
+| `--e2e` | .NET build and Chromium workflows against Vite, HTTP, and a temporary SQLite database |
 | `--all` | All of the above; the full CI lane invokes this same command |
 
 Run setup before verification. The integration lane starts the Compose PostgreSQL service unless
@@ -35,7 +35,7 @@ never point this setting at a development or production store containing data yo
 The browser lane owns server processes on loopback ports 5081 and 5174 and fails if those ports are
 already occupied. It never reuses a running development server. Each run creates a temporary SQLite
 file, starts the server with the local profile, and cleans up the processes and database on exit.
-Playwright's fresh browser context starts with empty storage. No Article HTTP response is mocked.
+Playwright's fresh browser context starts with empty storage. Workspace and Article requests use real HTTP.
 Failure traces and screenshots are written under `tests/Knowledge.E2E.Tests/test-results/`, ignored
 by Git, and uploaded on CI failure. They contain synthetic test data.
 
@@ -46,6 +46,7 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | No-login local owner/workspace bootstrap and repeat initialization | `LocalWorkspaceInitializerTests`, Chromium readiness and first create |
 | Create, exact Markdown preview, reopen after browser reload, edit and save | `tests/Knowledge.E2E.Tests/articles.spec.js` |
 | Real conflicting writer, draft retained, canceled discard, reload, empty-body save | Same Chromium workflow, plus focused `App.test.tsx` cases |
+| Existing root discovery, workspace create/rename/switch, nested creation beyond the first page, and reopened child after clearing storage | Second workflow in `tests/Knowledge.E2E.Tests/articles.spec.js` |
 | Immutable history, revision sequence and current pointer on both providers | `ArticleServiceTests.Lifecycle_PreservesHistoryConcurrencyAndWorkspaceIsolation` |
 | Stale version rejection and two competing writers commit exactly one revision | `ArticleServiceTests` lifecycle and concurrent-update tests on both providers |
 | Injected create/update persistence failure and cancellation leave no partial writes | `ArticleServiceTests`, `ArticleEndpointTests`, and `KnowledgeMigrationTests` |
@@ -54,7 +55,7 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Provider migrations preserve existing root IDs, provenance, immutable revisions and current pointer and leave no pending model changes | `KnowledgeMigrationTests` on both providers |
 | HTTP success/error shapes, validation, cancellation and denied hosted context | `ArticleEndpointTests` |
 | Content-bearing database failures produce safe logs and generic responses | `ArticleEndpointTests.PersistenceFailure_RedactsLogsAndResponseAndRollsBack`; middleware unit tests |
-| Asynchronous tree/editor races, failed loading retry and browser-storage failures | `src/Knowledge.Web/src/App.test.tsx` |
+| Workspace and Article navigation races, draft safety, continuation retry, and unavailable storage | `src/Knowledge.Web/src/App.test.tsx` |
 | Owner-authorized workspace create/list/get/rename, pagination ties, Viewer/Editor denial, request selection, rollback, and cancellation on both providers | `WorkspaceServiceTests` |
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
@@ -69,10 +70,9 @@ coverage.
 
 [Issue #21](https://github.com/am-space/knowledge-management/issues/21) specifies the
 [new contracts](knowledge-contracts.md#milestone-2-workspaces-and-navigation-contract) and
-[browser behavior](frontend.md#milestone-2-navigation-contract-not-yet-implemented).
-The following scenario walkthrough defines expected results for that documentation decision.
-The workspace and Article backend evidence appears above. The browser scenarios below are
-acceptance requirements for issue #24. Integrated verification belongs to issue #25.
+[browser behavior](frontend.md#workspace-selection-and-article-navigation).
+The scenario walkthrough below records expected results. Executable evidence for the backend and
+browser appears above. Issue #25 tracks milestone-wide verification.
 
 | #21 criterion / scenario | Required result |
 | --- | --- |

@@ -33,16 +33,14 @@ shown in `.env.example`.
 
 - Start one application process without requiring PostgreSQL or Docker.
 - Store knowledge in one configurable SQLite database file.
-- Automatically create or select a personal workspace.
-- Create, list, inspect, and rename owner-authorized personal workspaces through HTTP.
-- Create, reopen, edit, preview, and save Articles through the web client and HTTP.
-- List workspace roots and direct children and create nested Articles through scoped HTTP routes.
+- Bootstrap a personal workspace, then create, list, rename, and switch owned workspaces in
+  the browser or through HTTP.
+- Browse workspace roots and direct children, and create, reopen, edit, preview, and save Articles.
 - Preserve immutable revisions and report stale saves as conflicts.
 
 MCP, export/import, and hosted authentication are not yet available. Start the web client separately
 with `npm run dev --prefix src/Knowledge.Web`; the server does not host its production assets yet.
-The tree is a browser-local index of Article IDs, not a server collection. Clearing browser storage
-removes navigation entries without deleting server content; see [frontend](frontend.md).
+The tree discovers saved Articles from the selected workspace on the server.
 
 ## Shipped local identity and workspace resolution
 
@@ -69,8 +67,7 @@ needed by the future authenticated server profile. See
 [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) adds personal workspace
 management and authorized selection while retaining the bootstrap identities and existing Article
 routes. The [Milestone 2 contract](knowledge-contracts.md#milestone-2-workspaces-and-navigation-contract)
-defines the routes, response shapes, pagination, validation, and errors. Browser navigation is
-tracked in issue #24.
+defines the routes, response shapes, pagination, validation, and errors.
 
 The trusted local owner may create, list, rename, and select workspaces where they have an `Owner`
 membership. Creation establishes that membership atomically. Workspace names may repeat; stable IDs
@@ -82,18 +79,16 @@ scoped Article request independently resolves its route workspace through the sa
 service. Missing and unowned selections both return `404`. An unavailable trusted actor returns
 `403`, including in the PostgreSQL profile until hosted authentication is available.
 
-Existing `/api/articles` clients always use the original personal workspace. Creating or selecting
-another workspace never changes their default. The current browser client still uses the legacy
-Article routes. Issue #24 will consume the scoped routes and choose the authorized default ID
-from the workspace list, then discover roots and nested content through server continuation pages.
+Existing `/api/articles` clients always use the original personal workspace. The browser uses
+scoped routes and opens the authorized default when there is no remembered selection. Use the
+**Active workspace** picker to switch among owned workspaces. If the remembered workspace is
+unavailable, use **Open default workspace** or choose another workspace from the picker.
 
-Once browser navigation ships, optional browser preferences may remember workspace, selected Article,
-and expansion state. They must be validated against server responses and are not needed to recover
-saved content. Clearing storage or using another browser will not remove navigation entries from the
-server. Existing browser ID indexes require no data import; new navigation stops using them as a
-discovery source. See
-[frontend selection rules](frontend.md#milestone-2-navigation-contract-not-yet-implemented) for stale
-preferences, reload, failure, and draft handling.
+Clearing site storage removes the remembered workspace preference. The server still lists saved
+Articles, including Articles created before workspace navigation was introduced. To reopen a nested
+Article after reload, switch to its workspace and expand its ancestor branches. See
+[frontend navigation](frontend.md#workspace-selection-and-article-navigation) for pagination,
+failed requests, and draft protection.
 
 Upgrade retains the original owner, workspace, memberships, Article IDs, null root parents, revision
 history, and current pointers. It does not reconstruct data from browser storage. Any required

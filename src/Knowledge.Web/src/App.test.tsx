@@ -1,142 +1,82 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
+import type { Article, ArticleSummary } from './articleClient'
+import type { Workspace } from './workspaceClient'
 
-const articleId = '8a73e7fc-58e8-463b-9f3d-d2d641380adb'
+const createdAt = '2026-08-31T17:00:00Z'
+const createdBy = '50c68ff7-a599-4bf8-849b-775c84919f9a'
+const personal: Workspace = { id: '616fa41a-20c4-4677-9af0-77f6d2e685ca', name: 'Personal', createdAt, createdBy }
+const research: Workspace = { id: '7f6387ae-08d9-4adf-956d-726e55291c00', name: 'Research', createdAt, createdBy }
+const missingId = '6316ceeb-140f-4f66-9e90-7136da2989bf'
+const preferenceKey = 'knowledge.activeWorkspaceId'
 
-function article(version: number, title = 'First article', contentMarkdown = '# First article\n') {
+function fixture(lastDigit: number, title: string, parent: Article | null = null, workspace = personal): Article {
+  const id = `8a73e7fc-58e8-463b-9f3d-d2d641380ad${lastDigit}`
   return {
-    id: articleId,
-    type: 'article',
-    createdAt: '2026-08-31T17:00:00Z',
-    createdBy: '50c68ff7-a599-4bf8-849b-775c84919f9a',
-    currentRevision: {
-      id: `c28bcfb5-0b81-4f69-9f88-206af785118${version}`,
-      version,
-      title,
-      contentMarkdown,
-      createdAt: '2026-08-31T17:00:00Z',
-      createdBy: '50c68ff7-a599-4bf8-849b-775c84919f9a',
-    },
+    id, workspaceId: workspace.id, parentId: parent?.id ?? null, type: 'article', createdAt, createdBy,
+    currentRevision: { id, version: 1, title, contentMarkdown: `# ${title}\n`, createdAt, createdBy },
   }
 }
 
-function jsonResponse(body: unknown, status = 200) {
+const root = fixture(1, 'First article')
+const sibling = fixture(2, 'Second article')
+const child = fixture(3, 'Nested article', root)
+const nextChild = fixture(7, 'Later child', root)
+const distant = fixture(4, 'Last child', child)
+const otherRoot = fixture(5, 'Research article', null, research)
+
+function summary(article: Article, hasChildren = false): ArticleSummary {
+  const { id, workspaceId, parentId, type, createdAt, currentRevision } = article
+  return { id, workspaceId, parentId, type, createdAt, title: currentRevision.title,
+    currentRevisionId: currentRevision.id, currentRevisionVersion: currentRevision.version, hasChildren }
+}
+
+const articlePath = (workspace: Workspace, article?: Article) =>
+  `/api/workspaces/${workspace.id}/articles${article ? `/${article.id}` : ''}`
+
+function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-beforeEach(() => localStorage.clear())
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+function list(items: ArticleSummary[], nextCursor: string | null = null) {
+  return json({ items, nextCursor })
+}
 
-test('creates, previews, and saves exact Markdown into the local tree', async () => {
-  const markdown = '# Heading\n\n- one  \n- two\n'
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (String(input) === '/api/articles' && init?.method === 'POST') return jsonResponse(article(1, 'Precise notes', markdown), 201)
-    throw new Error(`Unexpected request: ${String(input)}`)
-  })
+function workspaces(items = [research, personal], nextCursor: string | null = null) {
+  return json({ items, nextCursor, defaultWorkspaceId: personal.id })
+}
 
-  render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'Create article' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Precise notes' } })
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: markdown } })
-  fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+function workspaceProblem(status: 403 | 404) {
+  return json({ type: `urn:knowledge:problem:workspace-${status === 403 ? 'access-denied' : 'not-found'}` }, status)
+}
 
-  expect(screen.getByRole('heading', { name: 'Heading' })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-
-  expect(await screen.findByText('Saved revision 1')).toBeInTheDocument()
-  expect(screen.getByText('Precise notes')).toBeInTheDocument()
-  const createCall = fetchMock.mock.calls.find(([url]) => String(url) === '/api/articles')
-  expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ title: 'Precise notes', contentMarkdown: markdown })
-  expect(localStorage.getItem('knowledge.localArticleIds')).toContain(articleId)
-})
-
-test('loads the local tree, reopens an article, and updates with its latest version', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  const updated = article(4, 'Updated title', 'line one\nline two\n')
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (String(input) === `/api/articles/${articleId}` && init?.method === 'PUT') return jsonResponse(updated)
-    if (String(input) === `/api/articles/${articleId}`) return jsonResponse(article(3))
-    throw new Error(`Unexpected request: ${String(input)}`)
-  })
-
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  await waitFor(() => expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('# First article\n'))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Updated title' } })
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: 'line one\nline two\n' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-  expect(await screen.findByText('Saved revision 4')).toBeInTheDocument()
-  const updateCall = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
-  expect(JSON.parse(String(updateCall?.[1]?.body))).toEqual({ expectedRevisionVersion: 3, title: 'Updated title', contentMarkdown: 'line one\nline two\n' })
-})
-
-test('preserves a conflicting draft and reloads current server content on request', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  let getCount = 0
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (init?.method === 'PUT') return jsonResponse({ title: 'Revision conflict', currentRevisionVersion: 2 }, 409)
-    if (String(input) === `/api/articles/${articleId}`) {
-      getCount += 1
-      return jsonResponse(getCount <= 2 ? article(1) : article(2, 'Server title', '# Server\n'))
+function mockServer(
+  handler?: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined,
+) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    const custom = handler?.(url, init)
+    if (custom !== undefined) return custom
+    if (url.pathname === '/health/ready') return json({ status: 'Healthy', checks: [] })
+    if (url.pathname === '/api/workspaces') return workspaces()
+    for (const workspace of [personal, research]) {
+      if (url.pathname === `/api/workspaces/${workspace.id}`) return json(workspace)
     }
-    throw new Error(`Unexpected request: ${String(input)}`)
-  })
-
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  await waitFor(() => expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('# First article\n'))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'My draft' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-  expect(await screen.findByText(/now revision 2/)).toBeInTheDocument()
-  expect(screen.getByDisplayValue('My draft')).toBeInTheDocument()
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Reload server version' }))
-  expect(confirm).toHaveBeenCalledOnce()
-  expect(await screen.findByDisplayValue('Server title')).toBeInTheDocument()
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('# Server\n')
-})
-
-test('shows validation and unreachable-server errors accessibly', async () => {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') throw new TypeError('offline')
-    if (init?.method === 'POST') return jsonResponse({ title: 'Validation failed', errors: { title: ['Title is required.'] } }, 400)
-    throw new Error(`Unexpected request: ${String(input)}`)
-  })
-
-  render(<App />)
-  expect(await screen.findByText('Server unavailable')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Create article' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: '   ' } })
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: '# Draft' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-
-  expect(await screen.findByText('Title is required.')).toBeInTheDocument()
-  expect(screen.getByRole('alert')).toHaveTextContent('Review the highlighted fields')
-})
-
-test('removes an indexed article when reopening returns not found', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  let getCount = 0
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (String(input) === `/api/articles/${articleId}`) {
-      getCount += 1
-      return getCount === 1 ? jsonResponse(article(1)) : jsonResponse({ title: 'Article not found' }, 404)
+    const parentId = url.searchParams.get('parentId')
+    if (url.pathname === articlePath(personal) && !init?.method) {
+      if (parentId === root.id) return list([summary(child)])
+      if (parentId === child.id) return list([])
+      if (parentId === null) return list([summary(root, true), summary(sibling)])
     }
-    throw new Error(`Unexpected request: ${String(input)}`)
+    if (url.pathname === articlePath(research) && !init?.method) return list([summary(otherRoot)])
+    for (const article of [root, sibling, child, otherRoot]) {
+      const workspace = article.workspaceId === personal.id ? personal : research
+      if (url.pathname === articlePath(workspace, article) && !init?.method) return json(article)
+    }
+    throw new Error(`Unexpected request ${init?.method ?? 'GET'} ${url.pathname}${url.search}`)
   })
-
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  expect(await screen.findByRole('alert')).toHaveTextContent('not found')
-  await waitFor(() => expect(localStorage.getItem('knowledge.localArticleIds')).toBe('[]'))
-})
+}
 
 function deferredResponse() {
   let resolve!: (response: Response) => void
@@ -144,448 +84,497 @@ function deferredResponse() {
   return { promise, resolve }
 }
 
-test.each(['create', 'update'])('locks editing and navigation during a pending %s', async (operation) => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  const pending = deferredResponse()
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (init?.method === 'POST' || init?.method === 'PUT') return pending.promise
-    return jsonResponse(article(1))
+const button = (name: string) => screen.getByRole('button', { name })
+const activeWorkspace = () => screen.getByRole('combobox', { name: 'Active workspace' })
+const switchTo = (workspace: Workspace) => fireEvent.change(activeWorkspace(), { target: { value: workspace.id } })
+const title = () => screen.getByRole('textbox', { name: /^Title/ })
+const source = () => screen.getByRole('textbox', { name: 'Markdown source' })
+const row = (name: string, version = 1) => screen.findByRole('button', { name: `${name} Revision ${version}` })
+const edit = (value: string) => fireEvent.change(source(), { target: { value } })
+const click = (name: string) => fireEvent.click(button(name))
+
+async function openFirst() {
+  fireEvent.click(await row('First article'))
+  await waitFor(() => {
+    expect(source()).toBeEnabled()
+    expect(source()).toHaveValue(root.currentRevision.contentMarkdown)
   })
+}
 
+beforeEach(() => localStorage.clear())
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+test('discovers roots and children in the server default with unavailable browser storage', async () => {
+  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([missingId]))
+  const readStorage = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Denied', 'SecurityError') })
+  const fetchMock = mockServer()
   render(<App />)
-  const treeEntry = await screen.findByRole('button', { name: 'First article Revision 1' })
-  if (operation === 'create') fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  else {
-    fireEvent.click(treeEntry)
-    await screen.findByDisplayValue('First article')
-  }
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Submitted title' } })
-  fireEvent.click(screen.getByRole('button', { name: operation === 'create' ? 'Create' : 'Save' }))
-
-  expect(screen.getByLabelText(/^Title/)).toBeDisabled()
-  expect(screen.getByLabelText(/^Markdown source/)).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'New' })).toBeDisabled()
-  expect(treeEntry).toHaveAttribute('aria-disabled', 'true')
-  expect(screen.getByRole('button', { name: 'Saving' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.click(treeEntry)
-  expect(fetchMock.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1)
-
-  await act(async () => pending.resolve(jsonResponse(article(2, 'Submitted title', ''))))
-  expect(screen.getByText('Saved revision 2')).toBeInTheDocument()
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Submitted title')
-  expect(screen.getByLabelText(/^Title/)).toBeEnabled()
-  expect(screen.getByLabelText(/^Markdown source/)).toBeEnabled()
-  expect(screen.getByRole('button', { name: 'New' })).toBeEnabled()
+  await row('First article')
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  expect(screen.queryByText('Research article')).not.toBeInTheDocument()
+  click('Expand First article')
+  fireEvent.click(await row('Nested article'))
+  await waitFor(() => expect(source()).toHaveValue(child.currentRevision.contentMarkdown))
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  expect(readStorage.mock.calls).toEqual([[preferenceKey]])
+  expect(fetchMock.mock.calls.every(([url]) => !String(url).startsWith('/api/articles'))).toBe(true)
 })
 
-test.each([200, 404, 500])('ignores a superseded open response (%s) after starting a new draft', async (status) => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  const pending = deferredResponse()
-  let reads = 0
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    return ++reads === 1 ? jsonResponse(article(1)) : pending.promise
+test.each(['invalid', 'missing', 'forbidden', 'offline'])('handles a %s remembered selection without silently loading the default', async (failure) => {
+  localStorage.setItem(preferenceKey, failure === 'invalid' ? 'bad-workspace-id' : missingId)
+  let online = false
+  const fetchMock = mockServer((url) => {
+    if (url.pathname === `/api/workspaces/${missingId}`) {
+      if (failure === 'missing') return workspaceProblem(404)
+      if (failure === 'forbidden') return workspaceProblem(403)
+      if (!online) throw new TypeError('offline')
+      return json({ ...research, id: missingId })
+    }
+    if (url.pathname === `/api/workspaces/${missingId}/articles`) return list([])
   })
-
   render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Newer draft' } })
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: 'Keep this body' } })
-  await act(async () => pending.resolve(jsonResponse(status === 200 ? article(1) : {}, status)))
-
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Newer draft')
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('Keep this body')
-  expect(screen.getByText('New article draft')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(screen.getByText('First article')).toBeInTheDocument()
-})
-
-test.each(['older-first', 'newer-first'])('keeps the latest article selection when opens finish %s', async (order) => {
-  const second = { ...article(3, 'Second article', 'Second body'), id: 'second-id' }
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId, second.id]))
-  const firstOpen = deferredResponse()
-  const secondOpen = deferredResponse()
-  const reads = new Map<string, number>()
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input)
-    if (url === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    reads.set(url, (reads.get(url) ?? 0) + 1)
-    if (reads.get(url) === 1) return jsonResponse(url.endsWith(articleId) ? article(1) : second)
-    return url.endsWith(articleId) ? firstOpen.promise : secondOpen.promise
-  })
-
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  fireEvent.click(screen.getByText('Second article'))
-  if (order === 'older-first') {
-    await act(async () => firstOpen.resolve(jsonResponse(article(1))))
-    expect(screen.queryByLabelText(/^Title/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Second article Revision 3' })).toHaveAttribute('aria-disabled', 'true')
-    await act(async () => secondOpen.resolve(jsonResponse(second)))
+  const messages = { invalid: /remembered workspace ID is invalid/, missing: /Workspace not found/,
+    forbidden: /Workspace access denied/, offline: /server could not be reached/ }
+  expect(await screen.findByRole('alert')).toHaveTextContent(messages[failure as keyof typeof messages])
+  expect(fetchMock.mock.calls.some(([url]) => url === articlePath(personal))).toBe(false)
+  if (failure === 'offline') {
+    online = true
+    click('Retry navigation')
+    await screen.findByText('No articles yet.')
+    expect(activeWorkspace()).toHaveValue(missingId)
   } else {
-    await act(async () => secondOpen.resolve(jsonResponse(second)))
-    await act(async () => firstOpen.resolve(jsonResponse(article(1))))
+    click('Open default workspace')
+    await row('First article')
+    expect(activeWorkspace()).toHaveValue(personal.id)
   }
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Second article')
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('Second body')
-  expect(screen.getByText('Opened revision 3')).toBeInTheDocument()
 })
 
-test('merges startup tree results with articles created while loading', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify(['startup-id']))
-  const startup = deferredResponse()
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (init?.method === 'POST') return jsonResponse(article(1, 'Created during loading', ''), 201)
-    return startup.promise
+test('loads workspace continuations, distinguishes duplicate names, and creates and renames an owned workspace', async () => {
+  const created = { ...research, name: 'Analysis', id: missingId }
+  const last = { ...research, name: personal.name }
+  const delayedDirectory = deferredResponse()
+  const fetchMock = mockServer((url, init) => {
+    if (url.pathname === `/api/workspaces/${personal.id}` && init?.method === 'PUT') return json({ ...personal, name: 'Renamed' })
+    if (url.pathname === `/api/workspaces/${created.id}`) return json(created)
+    if (url.pathname === articlePath(created)) return list([])
+    if (url.pathname === '/api/workspaces') {
+      if (init?.method === 'POST') return json(created, 201)
+      if (url.searchParams.get('cursor') === 'more-workspaces') return delayedDirectory.promise
+      if (url.searchParams.get('cursor') === 'last-workspaces') return workspaces([last])
+      return workspaces([personal], 'more-workspaces')
+    }
   })
-
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Created during loading' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await screen.findByText('Saved revision 1')
-  await act(async () => startup.resolve(jsonResponse({ ...article(1, 'Startup article'), id: 'startup-id' })))
-
-  expect(screen.getByRole('button', { name: 'Startup article Revision 1' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Created during loading Revision 1' })).toBeInTheDocument()
-})
-
-test.each(['QuotaExceededError', 'SecurityError'])('adopts successful creates and updates when storage throws %s', async (errorName) => {
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Storage unavailable', errorName) })
-  let version = 0
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    const body = JSON.parse(String(init?.body)) as { title: string; contentMarkdown: string }
-    return jsonResponse(article(++version, body.title, body.contentMarkdown))
-  })
-
-  render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Saved despite storage' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await screen.findByText('Saved revision 1')
-  expect(screen.getByRole('alert')).toHaveTextContent('browser could not remember')
-  for (const revision of [2, 3]) {
-    fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: `Edit ${revision}` } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText(`Saved revision ${revision}`)
-  }
-
+  await row('First article')
+  click('Load more workspaces')
+  click('Rename workspace')
+  const name = screen.getByRole('textbox', { name: /^Workspace name/ })
+  expect(name).toHaveFocus()
+  fireEvent.change(name, { target: { value: 'Renamed' } })
+  click('Save name')
+  await screen.findByText('Workspace renamed.')
+  await act(async () => delayedDirectory.resolve(workspaces([personal, { ...research, name: 'Renamed' }], 'last-workspaces')))
+  expect(screen.getByRole('option', { name: `Renamed (${personal.id})` })).toBeInTheDocument()
+  expect(screen.getByRole('option', { name: `Renamed (${research.id})` })).toBeInTheDocument()
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  click('Load more workspaces')
+  await screen.findByRole('option', { name: 'Personal' })
+  click('New workspace')
+  fireEvent.change(screen.getByRole('textbox', { name: /^Workspace name/ }), { target: { value: 'Analysis' } })
+  click('Create workspace')
+  await screen.findByRole('option', { name: 'Analysis' })
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  switchTo(created)
+  await screen.findByText('No articles yet.')
+  expect(activeWorkspace()).toHaveValue(created.id)
   const writes = fetchMock.mock.calls.filter(([, init]) => init?.method)
-  expect(writes.map(([, init]) => init?.method)).toEqual(['POST', 'PUT', 'PUT'])
-  expect(writes.slice(1).map(([url, init]) => [url, JSON.parse(String(init?.body)).expectedRevisionVersion])).toEqual([
-    [`/api/articles/${articleId}`, 1], [`/api/articles/${articleId}`, 2],
+  expect(writes.map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
+    [`/api/workspaces/${personal.id}`, 'PUT', { name: 'Renamed' }],
+    ['/api/workspaces', 'POST', { name: 'Analysis' }],
   ])
-  expect(screen.getByRole('button', { name: 'Edit 3 Revision 3' })).toBeInTheDocument()
-  expect(screen.queryByText(/Save failed/)).not.toBeInTheDocument()
 })
 
-test('finishes loading when removing a missing index entry cannot be persisted', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Quota exceeded', 'QuotaExceededError') })
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input) === '/health/ready'
-    ? jsonResponse({ status: 'Healthy', checks: [] }) : jsonResponse({}, 404))
-
-  render(<App />)
-  expect(await screen.findByText('No articles yet. Create your first article.')).toBeInTheDocument()
-  expect(screen.getByRole('alert')).toHaveTextContent('browser could not remember')
-})
-
-test.each(['source', 'preview'])('creates empty Markdown and saves a cleared body in %s mode', async (mode) => {
-  let version = 0
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    const body = JSON.parse(String(init?.body)) as { title: string; contentMarkdown: string }
-    return jsonResponse(article(++version, body.title, body.contentMarkdown))
+test('keeps pages on child continuation failure, retries the cursor and restarts a rejected cursor', async () => {
+  const cursorReads: (string | null)[] = []
+  mockServer((url) => {
+    if (url.searchParams.get('parentId') !== root.id) return
+    const cursor = url.searchParams.get('cursor')
+    cursorReads.push(cursor)
+    if (cursor === null) return list([summary(child)], 'child+page/2=')
+    if (cursorReads.length === 2) return json({ title: 'Unable to list articles.' }, 500)
+    if (cursorReads.length === 3) return json({ errors: { cursor: ['Cursor was rejected.'] } }, 400)
+    return list([summary(child), summary(nextChild)])
   })
-
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Empty article' } })
-  if (mode === 'preview') fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await screen.findByText('Saved revision 1')
-  fireEvent.click(screen.getByRole('tab', { name: 'Markdown source' }))
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: 'Temporary body' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText('Saved revision 2')
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: '' } })
-  if (mode === 'preview') fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText('Saved revision 3')
-
-  const writes = fetchMock.mock.calls.filter(([, init]) => init?.method)
-  expect(writes.map(([, init]) => JSON.parse(String(init?.body)).contentMarkdown)).toEqual(['', 'Temporary body', ''])
+  await openFirst()
+  edit('draft survives paging')
+  expect(source()).toHaveValue('draft survives paging')
+  expect(button('Save')).toBeEnabled()
+  click('Expand First article')
+  await row('Nested article')
+  click('Load more child articles')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unable to list articles')
+  expect(button('Nested article Revision 1')).toBeInTheDocument()
+  click('Retry articles')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Cursor was rejected.')
+  click('Refresh articles')
+  await screen.findByRole('button', { name: 'Load more child articles' })
+  click('Load more child articles')
+  await row('Later child')
+  expect(screen.getAllByRole('button', { name: 'Nested article Revision 1' })).toHaveLength(1)
+  expect(cursorReads).toEqual([null, 'child+page/2=', 'child+page/2=', null, 'child+page/2='])
+  expect(source()).toHaveValue('draft survives paging')
 })
 
-test.each([
-  ['existing', 'same'],
-  ['existing', 'other'],
-  ['existing', 'new'],
-  ['new', 'other'],
-  ['new', 'new'],
-])('confirms before discarding an %s draft when navigating to %s', async (draftKind, destination) => {
-  const second = { ...article(2, 'Second article', 'Second body'), id: 'second-id' }
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId, second.id]))
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    return jsonResponse(String(input).endsWith(articleId) ? article(1) : second)
+test('saves a nested draft under its original parent and reveals it through later pages even after collapsing an ancestor', async () => {
+  let created = false
+  const fetchMock = mockServer((url, init) => {
+    if (init?.method === 'POST') {
+      created = true
+      return json(distant, 201)
+    }
+    if (url.searchParams.get('parentId') === child.id) {
+      return created && url.searchParams.has('cursor') ? list([summary(distant)]) : list([], created ? 'new-child' : null)
+    }
   })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-
   render(<App />)
-  await screen.findByText('First article')
-  if (draftKind === 'new') fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  else {
-    fireEvent.click(screen.getByText('First article'))
-    await screen.findByDisplayValue('First article')
-  }
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Unsaved title' } })
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: 'Unsaved body' } })
-  const navigate = () => fireEvent.click(destination === 'new'
-    ? screen.getByRole('button', { name: 'New' })
-    : screen.getByText(destination === 'same' ? 'First article' : 'Second article'))
-  const requestCount = fetchMock.mock.calls.length
-  navigate()
-
+  await row('First article')
+  click('Expand First article')
+  await row('Nested article')
+  click('New child under Nested article')
+  expect(title()).toHaveFocus()
+  fireEvent.change(title(), { target: { value: distant.currentRevision.title } })
+  edit(distant.currentRevision.contentMarkdown)
+  click('Collapse First article')
+  switchTo(research)
   expect(confirm).toHaveBeenCalledOnce()
-  expect(fetchMock).toHaveBeenCalledTimes(requestCount)
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Unsaved title')
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('Unsaved body')
-  expect(screen.getByRole('button', { name: draftKind === 'new' ? 'Create' : 'Save' })).toBeEnabled()
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  expect(screen.getByText('Child of Nested article')).toBeInTheDocument()
+  click('Create')
+  const savedRow = await row('Last child')
+  expect(savedRow).toHaveAttribute('aria-current', 'true')
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [
+    url, JSON.parse(String(init?.body)),
+  ])).toEqual([[articlePath(personal), { title: 'Last child', contentMarkdown: '# Last child\n', parentId: child.id }]])
+})
 
-  confirm.mockReturnValue(true)
-  navigate()
+test('keeps a successful root create open if refreshing its page fails and retries the read only', async () => {
+  const created = fixture(6, 'Saved article')
+  let didCreate = false
+  let didFail = false
+  const fetchMock = mockServer((url, init) => {
+    if (url.pathname !== articlePath(personal)) return
+    if (init?.method === 'POST') {
+      didCreate = true
+      return json(created, 201)
+    }
+    if (!didCreate) return
+    if (!didFail) {
+      didFail = true
+      return json({ title: 'Unable to refresh.' }, 500)
+    }
+    return list([summary(root), summary(created)])
+  })
+  render(<App />)
+  await row('First article')
+  click('Create article')
+  expect(title()).toHaveFocus()
+  fireEvent.change(title(), { target: { value: created.currentRevision.title } })
+  edit(created.currentRevision.contentMarkdown)
+  click('Create')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unable to refresh.')
+  expect(screen.getByText('Saved revision 1')).toBeInTheDocument()
+  expect(source()).toHaveValue(created.currentRevision.contentMarkdown)
+  click('Retry articles')
+  expect(await row('Saved article')).toHaveAttribute('aria-current', 'true')
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+})
+
+test('keeps the active draft when discard is declined or an approved destination fails to load', async () => {
+  const nextRoots = deferredResponse()
+  mockServer((url) => {
+    if (url.pathname === articlePath(research)) return nextRoots.promise
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  render(<App />)
+  await openFirst()
+  edit('  Exact draft  \n')
+  click('Second article Revision 1')
+  expect(source()).toHaveValue('  Exact draft  \n')
+  switchTo(research)
+  expect(source()).toBeDisabled()
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  await act(async () => nextRoots.resolve(workspaceProblem(403)))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Workspace access denied.')
+  expect(source()).toBeEnabled()
+  expect(source()).toHaveValue('  Exact draft  \n')
+  expect(button('First article Revision 1')).toHaveAttribute('aria-current', 'true')
   expect(confirm).toHaveBeenCalledTimes(2)
-  if (destination === 'new') {
-    expect(screen.getByLabelText(/^Title/)).toHaveValue('')
-    expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('')
-  } else {
-    await screen.findByDisplayValue(destination === 'same' ? 'First article' : 'Second article')
-    expect(screen.getByLabelText(/^Markdown source/)).toHaveValue(destination === 'same' ? '# First article\n' : 'Second body')
-  }
 })
 
-test('protects a cleared body and allows navigation without a prompt after saving', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    return jsonResponse(init?.method === 'PUT' ? article(2, 'First article', '') : article(1))
+test('cannot adopt an obsolete Article or child page after switching A → B → A', async () => {
+  const oldArticle = deferredResponse()
+  const oldChildren = deferredResponse()
+  const obsoleteSignals: AbortSignal[] = []
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal, root)) {
+      obsoleteSignals.push(init!.signal!)
+      return oldArticle.promise
+    }
+    if (url.searchParams.get('parentId') === root.id) {
+      if (obsoleteSignals.length < 2) {
+        obsoleteSignals.push(init!.signal!)
+        return oldChildren.promise
+      }
+      return list([summary(child)])
+    }
+  })
+  render(<App />)
+  await row('First article')
+  click('Expand First article')
+  expect(screen.getByText('Loading child articles…')).toBeInTheDocument()
+  click('First article Revision 1')
+  switchTo(research)
+  await row('Research article')
+  switchTo(personal)
+  await row('First article')
+  click('Expand First article')
+  await row('Nested article')
+  fireEvent.click(await row('Second article'))
+  await waitFor(() => expect(source()).toHaveValue(sibling.currentRevision.contentMarkdown))
+  await act(async () => {
+    oldArticle.resolve(json(root))
+    oldChildren.resolve(json({ title: 'Old branch error' }, 500))
+  })
+  expect(source()).toHaveValue(sibling.currentRevision.contentMarkdown)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(obsoleteSignals.map((signal) => signal.aborted)).toEqual([true, true])
+})
+
+test('the last Article or workspace navigation wins even if a newer request finishes first', async () => {
+  const old = deferredResponse()
+  const workspace = deferredResponse()
+  mockServer((url) => {
+    if (url.pathname === articlePath(personal, root)) return old.promise
+    if (url.pathname === `/api/workspaces/${research.id}`) return workspace.promise
+  })
+  render(<App />)
+  await row('First article')
+  click('First article Revision 1')
+  click('Second article Revision 1')
+  await waitFor(() => expect(source()).toHaveValue(sibling.currentRevision.contentMarkdown))
+  await act(async () => old.resolve(json({ title: 'Old error' }, 500)))
+  expect(source()).toHaveValue(sibling.currentRevision.contentMarkdown)
+
+  switchTo(research)
+  click('New')
+  expect(title()).toHaveFocus()
+  fireEvent.change(title(), { target: { value: 'New local draft' } })
+  await act(async () => workspace.resolve(json(research)))
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  expect(title()).toHaveValue('New local draft')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('preserves exact Markdown and revision on failed and conflicting saves, and protects conflict reload', async () => {
+  const old = { ...root, currentRevision: { ...root.currentRevision, version: 3 } }
+  const updated = { ...root, currentRevision: { ...root.currentRevision, contentMarkdown: '# Server \n', version: 4 } }
+  const pending = deferredResponse()
+  let latest = old
+  const fetchMock = mockServer((url, init) => {
+    if (url.pathname === articlePath(personal, root)) return init?.method === 'PUT' ? pending.promise : json(latest)
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  render(<App />)
+  await openFirst()
+  const markdown = '\n# Draft\n\n- one  \n- two\n'
+  edit(markdown)
+  fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+  expect(screen.getByRole('heading', { name: 'Draft' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('tab', { name: 'Markdown source' }))
+  expect(source()).toHaveValue(markdown)
+  click('Save')
+  expect(activeWorkspace()).toBeDisabled()
+  expect(title()).toBeDisabled()
+  expect(button('New')).toBeDisabled()
+  latest = updated
+  await act(async () => pending.resolve(json({ currentRevisionVersion: 4 }, 409)))
+  expect(await screen.findByRole('alert')).toHaveTextContent('now revision 4')
+  expect(source()).toHaveValue(markdown)
+  click('Reload server version')
+  expect(source()).toHaveValue(markdown)
+  click('Reload server version')
+  await waitFor(() => expect(source()).toHaveValue('# Server \n'))
+  expect(confirm).toHaveBeenCalledTimes(2)
+  const write = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+  expect(JSON.parse(String(write?.[1]?.body))).toEqual({
+    expectedRevisionVersion: 3, title: 'First article', contentMarkdown: markdown,
+  })
+})
+
+test('a late root page cannot replace a newer saved title and version', async () => {
+  const stale = deferredResponse()
+  const updated = { ...root, currentRevision: { ...root.currentRevision, title: 'Edited title', version: 2 } }
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal)) {
+      return url.searchParams.has('cursor') ? stale.promise : list([summary(root, true)], 'next')
+    }
+    if (url.pathname === articlePath(personal, root) && init?.method === 'PUT') return json(updated)
+  })
+  render(<App />)
+  await openFirst()
+  click('Load more articles')
+  fireEvent.change(title(), { target: { value: 'Edited title' } })
+  click('Save')
+  await row('Edited title', 2)
+  await act(async () => stale.resolve(list([summary(root, true), summary(sibling)])))
+  await row('Second article')
+  expect(button('Edited title Revision 2')).toHaveAttribute('aria-current', 'true')
+  expect(screen.queryByText('First article')).not.toBeInTheDocument()
+})
+
+test('shows field validation and not-found failures without dropping the new draft', async () => {
+  let childAttempts = 0
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal) && init?.method === 'POST') {
+      return json({ errors: { title: ['Title is required.'] } }, 400)
+    }
+    if (url.pathname === articlePath(personal, child)) {
+      childAttempts += 1
+      return json({}, 404)
+    }
+  })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<App />)
+  await row('First article')
+  click('New child under First article')
+  fireEvent.change(title(), { target: { value: '   ' } })
+  edit('My draft')
+  click('Create')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Title is required.')
+  expect(title()).toHaveAccessibleDescription('Title is required.')
+  click('Expand First article')
+  fireEvent.click(await row('Nested article'))
+  await screen.findByText('Article not found.')
+  expect(source()).toHaveValue('My draft')
+  expect(childAttempts).toBe(1)
+})
+
+test('preserves exact empty Markdown and clears the unload warning after a successful save', async () => {
+  const updated = { ...root, currentRevision: { ...root.currentRevision, contentMarkdown: '', version: 2 } }
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal, root) && init?.method === 'PUT') return json(updated)
   })
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-
   render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  await screen.findByDisplayValue('First article')
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: '' } })
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  expect(confirm).toHaveBeenCalledOnce()
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('First article')
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue('')
-
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await screen.findByText('Saved revision 2')
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('')
-  fireEvent.click(screen.getByText('First article'))
-  await screen.findByDisplayValue('First article')
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('')
-  expect(confirm).toHaveBeenCalledOnce()
-})
-
-test.each(['network', '403', '500'])('shows and retries a startup %s failure without losing indexed IDs', async (failure) => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  let recovered = false
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (recovered) return jsonResponse(article(1))
-    if (failure === 'network') throw new TypeError('offline')
-    return jsonResponse({ title: 'Request failed' }, Number(failure))
-  })
-
-  render(<App />)
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load 1 indexed article')
-  expect(screen.getByText('Local workspace ready')).toBeInTheDocument()
-  expect(screen.queryByText('No articles yet. Create your first article.')).not.toBeInTheDocument()
-  expect(JSON.parse(localStorage.getItem('knowledge.localArticleIds')!)).toEqual([articleId])
-
-  fireEvent.click(screen.getByRole('button', { name: 'Retry loading articles' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry loading articles' })).toBeEnabled())
-  expect(screen.getByRole('alert')).toHaveTextContent('Could not load 1 indexed article')
-  expect(JSON.parse(localStorage.getItem('knowledge.localArticleIds')!)).toEqual([articleId])
-
-  recovered = true
-  fireEvent.click(screen.getByRole('button', { name: 'Retry loading articles' }))
-  expect(await screen.findByText('First article')).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(fetchMock.mock.calls.filter(([url]) => String(url) === `/api/articles/${articleId}`)).toHaveLength(3)
-})
-
-test('keeps loaded articles and a draft while retrying only failed entries in a partially loaded tree', async () => {
-  const recovered = { ...article(2, 'Recovered article'), id: 'failed-id' }
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId, recovered.id, 'missing-id']))
-  const retry = deferredResponse()
-  let failedReads = 0
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input)
-    if (url === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (url.endsWith('missing-id')) return jsonResponse({}, 404)
-    if (url.endsWith(recovered.id)) return ++failedReads === 1 ? jsonResponse({}, 500) : retry.promise
-    return jsonResponse(article(1))
-  })
-
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  await screen.findByDisplayValue('First article')
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Keep my draft' } })
-  expect(screen.getByRole('alert')).toHaveTextContent('Could not load 1 indexed article')
-  expect(JSON.parse(localStorage.getItem('knowledge.localArticleIds')!)).toEqual([articleId, recovered.id])
-  const requestsBeforeRetry = fetchMock.mock.calls.length
-  fireEvent.click(screen.getByRole('button', { name: 'Retry loading articles' }))
-
-  expect(screen.getByRole('button', { name: 'Retry loading articles' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'First article Revision 1' })).toBeInTheDocument()
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Keep my draft')
-  expect(screen.getByLabelText(/^Title/)).toBeEnabled()
-  await act(async () => retry.resolve(jsonResponse(recovered)))
-
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'First article Revision 1' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Recovered article Revision 2' })).toBeInTheDocument()
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Keep my draft')
-  expect(fetchMock.mock.calls.slice(requestsBeforeRetry).map(([url]) => url)).toEqual(['/api/articles/failed-id'])
-})
-
-
-test('loads the tree incrementally with at most four concurrent requests', async () => {
-  const ids = Array.from({ length: 7 }, (_, index) => `indexed-${index}`)
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify(ids))
-  const pending = ids.map(() => deferredResponse())
-  let active = 0
-  let maxActive = 0
-  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    const index = ids.findIndex((id) => String(input).endsWith(id))
-    active += 1
-    maxActive = Math.max(maxActive, active)
-    try { return await pending[index].promise } finally { active -= 1 }
-  })
-  const articleReads = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/articles/'))
-
-  await act(async () => { render(<App />) })
-  expect(articleReads()).toHaveLength(4)
-  expect(screen.getByText('Loading articles… (7 remaining)')).toBeInTheDocument()
-  await act(async () => pending[1].resolve(jsonResponse({ ...article(1, 'Loaded early'), id: ids[1] })))
-  expect(screen.getByRole('button', { name: 'Loaded early Revision 1' })).toBeInTheDocument()
-  expect(screen.getByText('Loading articles… (6 remaining)')).toBeInTheDocument()
-  expect(articleReads()).toHaveLength(5)
-
-  for (const index of [2, 3, 4, 5, 6, 0]) {
-    await act(async () => pending[index].resolve(jsonResponse({ ...article(1, `Article ${index}`), id: ids[index] })))
-  }
-  expect(maxActive).toBe(4)
-  expect(articleReads()).toHaveLength(7)
-  expect(screen.queryByText(/Loading articles…/)).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Article 0 Revision 1' })).toBeInTheDocument()
-})
-
-test('turns a stalled tree request into a retryable timeout without losing its ID', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  let reads = 0
-  let requestSignal: AbortSignal | undefined
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    if (++reads > 1) return jsonResponse(article(1))
-    requestSignal = init?.signal ?? undefined
-    return new Promise<Response>((_, reject) => {
-      requestSignal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
-    })
-  })
-
-  await act(async () => { render(<App />) })
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-  expect(requestSignal?.aborted).toBe(true)
-  expect(screen.getByRole('alert')).toHaveTextContent('Loading this article timed out')
-  expect(screen.queryByText(/Loading articles…/)).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Retry loading articles' })).toBeEnabled()
-  expect(JSON.parse(localStorage.getItem('knowledge.localArticleIds')!)).toEqual([articleId])
-
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry loading articles' })))
-  expect(screen.getByRole('button', { name: 'First article Revision 1' })).toBeInTheDocument()
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-})
-
-test('aborts active tree requests and leaves queued requests unstarted on unmount', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify(Array.from({ length: 6 }, (_, index) => `id-${index}`)))
-  const signals: AbortSignal[] = []
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    if (String(input) === '/health/ready') return jsonResponse({ status: 'Healthy', checks: [] })
-    const signal = init!.signal!
-    signals.push(signal)
-    return new Promise<Response>((_, reject) => {
-      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
-    })
-  })
-
-  const view = render(<App />)
-  expect(signals).toHaveLength(4)
-  await act(async () => view.unmount())
-  expect(signals).toHaveLength(4)
-  expect(signals.every((signal) => signal.aborted)).toBe(true)
-})
-
-test.each(['Create article', 'New'])('moves focus to Title when starting a draft with %s', async (buttonName) => {
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'Healthy', checks: [] }))
-  render(<App />)
-  const button = screen.getByRole('button', { name: buttonName })
-  button.focus()
-  fireEvent.click(button)
-  expect(screen.getByLabelText(/^Title/)).toHaveFocus()
-  const newButton = screen.getByRole('button', { name: 'New' })
-  newButton.focus()
-  fireEvent.click(newButton)
-  expect(screen.getByLabelText(/^Title/)).toHaveFocus()
-  await screen.findByText('Local workspace ready')
-})
-
-test('moves focus to Title when replacing an existing editor with a new draft', async () => {
-  localStorage.setItem('knowledge.localArticleIds', JSON.stringify([articleId]))
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input) === '/health/ready'
-    ? jsonResponse({ status: 'Healthy', checks: [] }) : jsonResponse(article(1)))
-  render(<App />)
-  fireEvent.click(await screen.findByText('First article'))
-  await screen.findByDisplayValue('First article')
+  await openFirst()
+  edit('')
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
   fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
-  const button = screen.getByRole('button', { name: 'New' })
-  button.focus()
-  fireEvent.click(button)
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('')
-  expect(screen.getByLabelText(/^Title/)).toHaveFocus()
+  expect(screen.getByText('Nothing to preview yet.')).toBeInTheDocument()
+  click('Save')
+  await row('First article', 2)
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true)
+  switchTo(research)
+  await row('Research article')
+  expect(confirm).not.toHaveBeenCalled()
 })
 
-test('opens preview links in a separate tab while retaining the draft', async () => {
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'Healthy', checks: [] }))
+test('opens preview links in a separate tab and retains the draft', async () => {
+  mockServer()
   render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'New' }))
-  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Unsaved links' } })
+  await row('First article')
+  click('New')
   const markdown = '[External](https://example.com) and [Local](/another-page)'
-  fireEvent.change(screen.getByLabelText(/^Markdown source/), { target: { value: markdown } })
+  edit(markdown)
   fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
   for (const [name, href] of [['External', 'https://example.com'], ['Local', '/another-page']]) {
     const link = screen.getByRole('link', { name })
     expect(link).toHaveAttribute('href', href)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    fireEvent.click(link)
   }
-  expect(screen.getByLabelText(/^Title/)).toHaveValue('Unsaved links')
   fireEvent.click(screen.getByRole('tab', { name: 'Markdown source' }))
-  expect(screen.getByLabelText(/^Markdown source/)).toHaveValue(markdown)
-  await screen.findByText('Local workspace ready')
+  expect(source()).toHaveValue(markdown)
+})
+
+test('retries an unreachable initial workspace page and aborts active reads on unmount', async () => {
+  const saved = deferredResponse()
+  let attempt = 0
+  let signal: AbortSignal | undefined
+  mockServer((url, init) => {
+    if (url.pathname === '/api/workspaces' && attempt++ === 0) throw new TypeError('offline')
+    if (url.pathname === articlePath(personal, root)) {
+      signal = init?.signal ?? undefined
+      return saved.promise
+    }
+  })
+  const view = render(<App />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server could not be reached.')
+  click('Retry workspaces')
+  fireEvent.click(await row('First article'))
+  await waitFor(() => expect(signal).toBeDefined())
+  view.unmount()
+  expect(signal?.aborted).toBe(true)
+  await act(async () => saved.resolve(json(root)))
+})
+
+test('validates a remembered workspace and retains its latest name when a page lists an older name', async () => {
+  localStorage.setItem(preferenceKey, research.id)
+  const fetchMock = mockServer((url) => {
+    if (url.pathname === '/api/workspaces') {
+      return url.searchParams.has('cursor') ? workspaces([research]) : workspaces([personal], 'unloaded')
+    }
+    if (url.pathname === `/api/workspaces/${research.id}`) return json({ ...research, name: 'Updated research' })
+  })
+  render(<App />)
+  await row('Research article')
+  expect(activeWorkspace()).toHaveValue(research.id)
+  expect(screen.getByRole('option', { name: 'Updated research' })).toBeVisible()
+  expect(fetchMock.mock.calls.some(([url]) => url === '/api/workspaces?cursor=unloaded')).toBe(false)
+  click('Load more workspaces')
+  await waitFor(() => expect(screen.queryByText('Loading workspaces…')).not.toBeInTheDocument())
+  expect(screen.getByRole('option', { name: 'Updated research' })).toBeVisible()
+})
+
+test('retains the active workspace and Article after a workspace continuation fails', async () => {
+  let attempts = 0
+  mockServer((url) => {
+    if (url.pathname !== '/api/workspaces') return
+    if (!url.searchParams.has('cursor')) return workspaces([personal], 'unloaded')
+    if (attempts++ === 0) return json({ title: 'Unable to list workspaces.' }, 500)
+    return workspaces([research])
+  })
+  render(<App />)
+  await openFirst()
+  click('Load more workspaces')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unable to list workspaces.')
+  expect(activeWorkspace()).toHaveValue(personal.id)
+  expect(source()).toHaveValue(root.currentRevision.contentMarkdown)
+  click('Retry workspaces')
+  await screen.findByRole('option', { name: 'Research' })
+  expect(source()).toHaveValue(root.currentRevision.contentMarkdown)
+})
+
+test('reports a timed out root list and retries workspace opening explicitly', async () => {
+  const timeout = new AbortController()
+  let attempts = 0
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout.signal)
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal) && attempts++ === 0) {
+      return new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true })
+      })
+    }
+  })
+  render(<App />)
+  await screen.findByText('Opening workspace…')
+  await waitFor(() => expect(attempts).toBe(1))
+  await act(async () => timeout.abort())
+  expect(await screen.findByRole('alert')).toHaveTextContent('The request timed out.')
+  click('Retry navigation')
+  await row('First article')
+  expect(activeWorkspace()).toHaveValue(personal.id)
 })
