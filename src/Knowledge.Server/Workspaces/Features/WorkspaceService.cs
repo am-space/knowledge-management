@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Knowledge.Server.Common;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Workspaces.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -10,14 +10,9 @@ public sealed class WorkspaceService(
     ITrustedActorContext actorContext,
     TimeProvider timeProvider)
 {
-    public const int DefaultPageSize = 50;
-    public const int MaximumPageSize = 100;
-    public const int MaximumCursorLength = 2048;
-
-    private static readonly JsonSerializerOptions CursorJsonOptions = new()
-    {
-        RespectRequiredConstructorParameters = true,
-    };
+    public const int DefaultPageSize = KeysetPagination.DefaultPageSize;
+    public const int MaximumPageSize = KeysetPagination.MaximumPageSize;
+    public const int MaximumCursorLength = KeysetPagination.MaximumCursorLength;
 
     public async Task<WorkspaceResult> CreateAsync(
         string? name,
@@ -72,10 +67,11 @@ public sealed class WorkspaceService(
             errors["pageSize"] = ["Page size must be between 1 and 100."];
         }
 
-        CursorState? continuation = null;
+        var continuation = cursor is null ? null : KeysetPagination.Decode<CursorState>(cursor);
         if (cursor is not null &&
-            (cursor.Length is 0 or > MaximumCursorLength ||
-             !TryReadCursor(cursor, actorId, pageSize, out continuation)))
+            (continuation is not { Version: 1, Operation: "workspaces" } ||
+             continuation.ActorId != actorId || continuation.PageSize != pageSize ||
+             continuation.Id == Guid.Empty || continuation.CreatedAt.Offset != TimeSpan.Zero))
         {
             errors["cursor"] = ["Cursor is invalid for this workspace list."];
         }
@@ -103,7 +99,7 @@ public sealed class WorkspaceService(
 
         var last = workspaces.LastOrDefault();
         var nextCursor = hasMore && last is not null
-            ? WriteCursor(new CursorState(1, "workspaces", actorId, pageSize, last.CreatedAt, last.Id))
+            ? KeysetPagination.Encode(new CursorState(1, "workspaces", actorId, pageSize, last.CreatedAt, last.Id))
             : null;
 
         return new WorkspacePageResult(new WorkspacePage(workspaces, nextCursor, defaultWorkspaceId));
@@ -235,37 +231,6 @@ public sealed class WorkspaceService(
 
     private static WorkspaceInfo ToInfo(Workspace workspace) =>
         new(workspace.Id, workspace.Name, workspace.CreatedAt, workspace.CreatedBy);
-
-    private static string WriteCursor(CursorState state) =>
-        Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(state, CursorJsonOptions))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    private static bool TryReadCursor(
-        string cursor,
-        Guid actorId,
-        int pageSize,
-        out CursorState? state)
-    {
-        state = null;
-        try
-        {
-            if (cursor.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not '-' and '_'))
-            {
-                return false;
-            }
-
-            var base64 = cursor.Replace('-', '+').Replace('_', '/');
-            base64 = base64.PadRight((base64.Length + 3) / 4 * 4, '=');
-            state = JsonSerializer.Deserialize<CursorState>(Convert.FromBase64String(base64), CursorJsonOptions);
-            return state is { Version: 1, Operation: "workspaces" } &&
-                state.ActorId == actorId && state.PageSize == pageSize &&
-                state.Id != Guid.Empty && state.CreatedAt.Offset == TimeSpan.Zero;
-        }
-        catch (Exception exception) when (exception is FormatException or JsonException)
-        {
-            return false;
-        }
-    }
 
     private sealed record CursorState(
         int Version,

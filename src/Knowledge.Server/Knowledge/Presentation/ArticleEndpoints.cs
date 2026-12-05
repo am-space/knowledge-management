@@ -1,5 +1,4 @@
 using Knowledge.Server.Knowledge.Features;
-using Knowledge.Server.Workspaces.Features;
 
 namespace Knowledge.Server.Knowledge.Presentation;
 
@@ -102,13 +101,12 @@ public static class ArticleEndpoints
         };
     }
 
-    private static InvalidOperationException UnexpectedStatus(ArticleResultStatus status) =>
+    internal static InvalidOperationException UnexpectedStatus(ArticleResultStatus status) =>
         new($"ArticleService returned unexpected status '{status}'.");
 
-    private static bool TryParseCanonicalId(string value, out Guid id) =>
+    internal static bool TryParseCanonicalId(string? value, out Guid id) =>
         Guid.TryParseExact(value, "D", out id) &&
         string.Equals(value, id.ToString("D"), StringComparison.Ordinal);
-
 }
 
 public sealed record CreateArticleRequest(string? Title, string? ContentMarkdown);

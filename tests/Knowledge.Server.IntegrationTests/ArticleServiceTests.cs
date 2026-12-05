@@ -15,6 +15,158 @@ public sealed class ArticleServiceTests
     [InlineData(PersistenceProvider.Sqlite)]
     [InlineData(PersistenceProvider.PostgreSql)]
     [Trait("Category", "PostgreSql")]
+    public async Task ScopedNavigation_UsesStableBoundedPagesAndEligibleParents(PersistenceProvider provider)
+    {
+        await using var database = await TestDatabase.CreateAsync(provider);
+        var db = database.Context;
+        var (ownerId, workspaceId, otherWorkspaceId) = await SeedWorkspacesAsync(db);
+        var legacy = new StubWorkspaceContext(workspaceId, ownerId);
+        var actor = new StubActorContext(ownerId, workspaceId);
+        var now = new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(now.AddTicks(7));
+        var service = new ArticleService(db, legacy, clock);
+        var workspaces = new WorkspaceService(db, actor, clock);
+        var workspace = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(workspaceId));
+        var other = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(otherWorkspaceId));
+        Assert.Null(await workspaces.AuthorizeSelectionAsync(Guid.NewGuid()));
+        Assert.Null(await new WorkspaceService(db, new StubActorContext(Guid.NewGuid(), workspaceId), clock)
+            .AuthorizeSelectionAsync(workspaceId));
+
+        var roots = Enumerable.Range(1, 102).Reverse().Select(index => KnowledgeNode.CreateArticle(
+            Guid.Parse($"{index:x8}-0000-0000-0000-000000000000"), workspaceId, Guid.NewGuid(),
+            $"Root {index}", "# Private", ownerId, now)).ToArray();
+        var earlier = KnowledgeNode.CreateArticle(
+            Guid.Parse("ffffffff-0000-0000-0000-000000000000"), workspaceId, Guid.NewGuid(),
+            "Earlier", "", ownerId, now.AddTicks(-10));
+        db.KnowledgeNodes.AddRange(roots.Append(earlier));
+        await db.SaveChangesAsync();
+        var parent = roots[^1];
+
+        var child = Assert.IsType<Article>((await service.CreateAsync(workspace, "Child", "Initial", parent.Id)).Article);
+        var sibling = Assert.IsType<Article>((await service.CreateAsync(workspace, "Sibling", "", parent.Id)).Article);
+        var grandchild = Assert.IsType<Article>((await service.CreateAsync(workspace, "Grandchild", "", child.Id)).Article);
+        var foreign = Assert.IsType<Article>((await service.CreateAsync(other, "Foreign", "", null)).Article);
+        Assert.Equal(now, child.CreatedAt);
+        Assert.Equal(parent.Id, child.ParentId);
+        Assert.Equal(ownerId, child.CreatedBy);
+        Assert.Equal(1, child.CurrentRevision.Version);
+        Assert.Equal(child, (await service.GetAsync(workspace, child.Id)).Article);
+
+        var ineligible = new[]
+        {
+            Assert.IsType<Article>((await service.CreateAsync(workspace, "Inactive", "", parent.Id)).Article),
+            Assert.IsType<Article>((await service.CreateAsync(workspace, "Unsupported", "", parent.Id)).Article),
+            Assert.IsType<Article>((await service.CreateAsync(workspace, "Uncommitted", "", parent.Id)).Article),
+        };
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "Status" = 'Archived' WHERE "Id" = {ineligible[0].Id}
+            """);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "Type" = 'Folder' WHERE "Id" = {ineligible[1].Id}
+            """);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = NULL WHERE "Id" = {ineligible[2].Id}
+            """);
+
+        var first = Assert.IsType<ArticlePage>((await service.ListAsync(workspace, pageSize: 100)).Page);
+        Assert.Equal(100, first.Items.Count);
+        Assert.Equal(earlier.Id, first.Items[0].Id);
+        Assert.Equal(parent.Id, first.Items[1].Id);
+        Assert.True(first.Items[1].HasChildren);
+        Assert.NotNull(first.NextCursor);
+        Assert.Equal(ArticleResultStatus.Updated,
+            (await service.UpdateAsync(workspace, roots[1].Id, 1, "Edited root", "")).Status);
+        var updated = Assert.IsType<Article>((await service.UpdateAsync(workspace, child.Id, 1, "Edited", "New")).Article);
+        Assert.Equal(child.ParentId, updated.ParentId);
+        Assert.Equal(2, updated.CurrentRevision.Version);
+        Assert.Equal("Initial", await db.KnowledgeRevisions
+            .Where(revision => revision.WorkspaceId == workspaceId && revision.NodeId == child.Id && revision.Version == 1)
+            .Select(revision => revision.ContentMarkdown)
+            .SingleAsync());
+        var second = Assert.IsType<ArticlePage>((await service.ListAsync(
+            workspace, pageSize: 100, cursor: first.NextCursor)).Page);
+        Assert.Equal(new[] { earlier.Id }.Concat(roots.Reverse().Select(node => node.Id)),
+            first.Items.Concat(second.Items).Select(item => item.Id));
+        Assert.Equal("Edited root", Assert.Single(second.Items, item => item.Id == roots[1].Id).Title);
+        Assert.Null(second.NextCursor);
+
+        var children = Assert.IsType<ArticlePage>((await service.ListAsync(workspace, parent.Id, 1)).Page);
+        var continuation = Assert.IsType<ArticlePage>((await service.ListAsync(
+            workspace, parent.Id, 1, children.NextCursor)).Page);
+        Assert.NotNull(children.NextCursor);
+        Assert.Null(continuation.NextCursor);
+        var directChildren = children.Items.Concat(continuation.Items).ToArray();
+        Assert.Equal(new[] { child.Id, sibling.Id }.Order(), directChildren.Select(item => item.Id));
+        var childSummary = Assert.Single(directChildren, item => item.Id == child.Id);
+        Assert.Equal(updated.CurrentRevision.Id, childSummary.CurrentRevisionId);
+        Assert.Equal(2, childSummary.CurrentRevisionVersion);
+        Assert.Equal("Edited", childSummary.Title);
+        Assert.True(childSummary.HasChildren);
+        Assert.Equal(grandchild.Id, Assert.Single((await service.ListAsync(workspace, child.Id)).Page!.Items).Id);
+        var empty = Assert.IsType<ArticlePage>((await service.ListAsync(workspace, sibling.Id)).Page);
+        Assert.Empty(empty.Items);
+        Assert.Null(empty.NextCursor);
+
+        foreach (var unavailable in ineligible.Select(article => article.Id).Append(foreign.Id).Append(Guid.NewGuid()))
+        {
+            Assert.Equal(ArticleResultStatus.NotFound, (await service.ListAsync(workspace, unavailable)).Status);
+            Assert.Equal(ArticleResultStatus.NotFound, (await service.CreateAsync(workspace, "Rejected", "", unavailable)).Status);
+            Assert.Equal(ArticleResultStatus.NotFound, (await service.GetAsync(workspace, unavailable)).Status);
+            Assert.Equal(ArticleResultStatus.NotFound,
+                (await service.UpdateAsync(workspace, unavailable, 1, "Rejected", "")).Status);
+        }
+
+        foreach (var result in new[]
+        {
+            await service.ListAsync(other, pageSize: 100, cursor: first.NextCursor),
+            await service.ListAsync(workspace, parent.Id, 100, first.NextCursor),
+            await service.ListAsync(workspace, pageSize: 99, cursor: first.NextCursor),
+            await service.ListAsync(workspace, cursor: new string('a', 2049)),
+        })
+        {
+            Assert.Equal(ArticleResultStatus.ValidationFailed, result.Status);
+            Assert.Equal("cursor", Assert.Single(result.Errors!).Key);
+        }
+
+        Assert.Equal("pageSize", Assert.Single((await service.ListAsync(workspace, pageSize: 101)).Errors!).Key);
+        Assert.Equal(foreign.Id, Assert.Single((await service.ListAsync(other)).Page!.Items).Id);
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "Status" = 'Archived'
+            WHERE "WorkspaceId" = {workspaceId} AND "Id" = {parent.Id}
+            """);
+        Assert.Equal(ArticleResultStatus.NotFound,
+            (await service.ListAsync(workspace, parent.Id, 1, children.NextCursor)).Status);
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task NestedCreate_PointerFailureRollsBackNodeAndInitialRevision(PersistenceProvider provider)
+    {
+        await using var database = await TestDatabase.CreateAsync(provider);
+        var db = database.Context;
+        var (ownerId, workspaceId, _) = await SeedWorkspacesAsync(db);
+        var clock = new FixedTimeProvider(DateTimeOffset.UtcNow);
+        var service = new ArticleService(db, new StubWorkspaceContext(workspaceId, ownerId), clock);
+        var workspaces = new WorkspaceService(db, new StubActorContext(ownerId, workspaceId), clock);
+        var workspace = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(workspaceId));
+        var parent = Assert.IsType<Article>((await service.CreateAsync(workspace, "Parent", "", null)).Article);
+        await database.CreatePointerFailureTriggerAsync();
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => service.CreateAsync(workspace, "Child", "Content", parent.Id));
+
+        Assert.Equal(parent.Id, Assert.Single(await db.KnowledgeNodes.AsNoTracking().ToListAsync()).Id);
+        Assert.Equal(parent.CurrentRevision.Id,
+            Assert.Single(await db.KnowledgeRevisions.AsNoTracking().ToListAsync()).Id);
+        Assert.DoesNotContain(db.ChangeTracker.Entries(), entry => entry.State == EntityState.Added);
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
     public async Task Lifecycle_PreservesHistoryConcurrencyAndWorkspaceIsolation(
         PersistenceProvider provider)
     {
@@ -271,6 +423,8 @@ public sealed class ArticleServiceTests
     }
 
     private sealed record StubWorkspaceContext(Guid WorkspaceId, Guid ActorId) : IWorkspaceContext;
+
+    private sealed record StubActorContext(Guid ActorId, Guid DefaultWorkspaceId) : ITrustedActorContext;
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {

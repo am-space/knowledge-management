@@ -6,6 +6,7 @@ using System.Text.Json;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Domain;
+using Knowledge.Server.Workspaces.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -19,6 +20,208 @@ namespace Knowledge.Server.IntegrationTests;
 
 public sealed class ArticleEndpointTests
 {
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task ScopedRoutes_DiscoverLegacyRootsAndPreserveNestedArticles(PersistenceProvider provider)
+    {
+        await using var factory = new ArticleApiFactory(provider: provider);
+        using var client = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}/articles";
+        var empty = await ReadJsonAsync(await client.GetAsync(path));
+        Assert.Equal("""{"items":[],"nextCursor":null}""", empty.RootElement.GetRawText());
+
+        var legacyCreate = await client.PostAsJsonAsync("/api/articles", new { title = "Legacy", contentMarkdown = "Original" });
+        Assert.Equal(HttpStatusCode.Created, legacyCreate.StatusCode);
+        var legacy = await ReadJsonAsync(legacyCreate);
+        var parentId = legacy.RootElement.GetProperty("id").GetGuid();
+
+        var rootCreate = await client.PostAsJsonAsync(path, new { title = "Root", contentMarkdown = "", parentId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.Created, rootCreate.StatusCode);
+        var root = await ReadJsonAsync(rootCreate);
+        Assert.Equal(JsonValueKind.Null, root.RootElement.GetProperty("parentId").ValueKind);
+        var childCreate = await client.PostAsJsonAsync(path, new { title = " Child ", contentMarkdown = "# Exact\r\n", parentId });
+        Assert.Equal(HttpStatusCode.Created, childCreate.StatusCode);
+        var child = await ReadJsonAsync(childCreate);
+        var childId = child.RootElement.GetProperty("id").GetGuid();
+        var childPath = $"{path}/{childId:D}";
+        Assert.Equal(childPath, childCreate.Headers.Location?.OriginalString);
+        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "type", "workspaceId"],
+            child.RootElement.EnumerateObject().Select(property => property.Name).Order());
+        Assert.Equal(workspaceId, child.RootElement.GetProperty("workspaceId").GetGuid());
+        Assert.Equal(parentId, child.RootElement.GetProperty("parentId").GetGuid());
+        Assert.Equal("article", child.RootElement.GetProperty("type").GetString());
+        Assert.Equal(LocalWorkspaceContext.OwnerId, child.RootElement.GetProperty("createdBy").GetGuid());
+        AssertUtcTimestamp(child.RootElement.GetProperty("createdAt").GetString());
+        Assert.Equal(["contentMarkdown", "createdAt", "createdBy", "id", "title", "version"],
+            CurrentRevision(child).EnumerateObject().Select(property => property.Name).Order());
+        Assert.Equal("Child", CurrentRevision(child).GetProperty("title").GetString());
+        Assert.Equal("# Exact\r\n", CurrentRevision(child).GetProperty("contentMarkdown").GetString());
+        Assert.Equal(1, CurrentRevision(child).GetProperty("version").GetInt32());
+        var getChild = await client.GetAsync(childPath);
+        Assert.Equal(HttpStatusCode.OK, getChild.StatusCode);
+        Assert.True(JsonElement.DeepEquals(child.RootElement, (await ReadJsonAsync(getChild)).RootElement));
+
+        var firstResponse = await client.GetAsync($"{path}?pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
+        var first = await ReadJsonAsync(firstResponse);
+        Assert.Equal(["items", "nextCursor"], first.RootElement.EnumerateObject().Select(property => property.Name).Order());
+        var summary = Assert.Single(first.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(["createdAt", "currentRevisionId", "currentRevisionVersion", "hasChildren", "id",
+                      "parentId", "title", "type", "workspaceId"],
+            summary.EnumerateObject().Select(property => property.Name).Order());
+        Assert.Equal(parentId, summary.GetProperty("id").GetGuid());
+        Assert.Equal(workspaceId, summary.GetProperty("workspaceId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, summary.GetProperty("parentId").ValueKind);
+        Assert.True(summary.GetProperty("hasChildren").GetBoolean());
+        Assert.Equal(CurrentRevision(legacy).GetProperty("id").GetGuid(), summary.GetProperty("currentRevisionId").GetGuid());
+        Assert.Equal(1, summary.GetProperty("currentRevisionVersion").GetInt32());
+        var cursor = first.RootElement.GetProperty("nextCursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+        var second = await ReadJsonAsync(await client.GetAsync($"{path}?pageSize=1&cursor={cursor}"));
+        Assert.Equal(root.RootElement.GetProperty("id").GetGuid(),
+            Assert.Single(second.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, second.RootElement.GetProperty("nextCursor").ValueKind);
+        var children = await ReadJsonAsync(await client.GetAsync($"{path}?parentId={parentId:D}"));
+        Assert.Equal(childId, Assert.Single(children.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        var leaves = await ReadJsonAsync(await client.GetAsync($"{path}?parentId={childId:D}"));
+        Assert.Equal("""{"items":[],"nextCursor":null}""", leaves.RootElement.GetRawText());
+
+        foreach (var attemptedParent in new Guid?[] { null, parentId, childId })
+        {
+            var problem = await AssertProblemAsync(await client.PutAsJsonAsync(childPath,
+                new { expectedRevisionVersion = 1, title = "Rejected", contentMarkdown = "", parentId = attemptedParent }),
+                HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+            Assert.Equal("parentId", Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        var legacyUpdate = await client.PutAsJsonAsync($"/api/articles/{childId:D}",
+            new { expectedRevisionVersion = 1, title = "Legacy edit", contentMarkdown = "New", parentId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
+        Assert.False((await ReadJsonAsync(legacyUpdate)).RootElement.TryGetProperty("parentId", out _));
+        var stale = await AssertProblemAsync(await client.PutAsJsonAsync(childPath,
+            new { expectedRevisionVersion = 1, title = "Stale", contentMarkdown = "" }),
+            HttpStatusCode.Conflict, "urn:knowledge:problem:revision-conflict");
+        Assert.Equal(2, stale.RootElement.GetProperty("currentRevisionVersion").GetInt32());
+        var editedResponse = await client.PutAsJsonAsync(childPath,
+            new { expectedRevisionVersion = 2, title = "Scoped edit", contentMarkdown = "Current" });
+        Assert.Equal(HttpStatusCode.OK, editedResponse.StatusCode);
+        var edited = await ReadJsonAsync(editedResponse);
+        Assert.Equal(parentId, edited.RootElement.GetProperty("parentId").GetGuid());
+        Assert.Equal(3, CurrentRevision(edited).GetProperty("version").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task ScopedRoutes_AuthorizeEveryOperationAndValidateParentAndCursor(PersistenceProvider provider)
+    {
+        await using var factory = new ArticleApiFactory(provider: provider);
+        using var client = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+        var defaultId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var defaultPath = $"/api/workspaces/{defaultId:D}/articles";
+        var owned = await ReadJsonAsync(await client.PostAsJsonAsync("/api/workspaces", new { name = "Other owned" }));
+        var ownedId = owned.RootElement.GetProperty("id").GetGuid();
+        var ownedPath = $"/api/workspaces/{ownedId:D}/articles";
+        var article = await ReadJsonAsync(await client.PostAsJsonAsync(ownedPath, new { title = "Private", contentMarkdown = "" }));
+        var articleId = article.RootElement.GetProperty("id").GetGuid();
+        var secondCreate = await client.PostAsJsonAsync(ownedPath, new { title = "Second", contentMarkdown = "" });
+        Assert.Equal(HttpStatusCode.Created, secondCreate.StatusCode);
+        var first = await ReadJsonAsync(await client.GetAsync($"{ownedPath}?pageSize=1"));
+        var cursor = first.RootElement.GetProperty("nextCursor").GetString();
+        Assert.False(string.IsNullOrEmpty(cursor));
+        var update = new { expectedRevisionVersion = 1, title = "Attempt", contentMarkdown = "" };
+        var create = new { title = "Rejected", contentMarkdown = "", parentId = articleId };
+
+        foreach (var response in new[]
+        {
+            await client.GetAsync($"{defaultPath}?parentId={articleId:D}"),
+            await client.PostAsJsonAsync(defaultPath, create),
+            await client.GetAsync($"{defaultPath}/{articleId:D}"),
+            await client.PutAsJsonAsync($"{defaultPath}/{articleId:D}", update),
+        })
+        {
+            await AssertProblemAsync(response, HttpStatusCode.NotFound, "urn:knowledge:problem:article-not-found");
+        }
+
+        foreach (var (url, field) in new[]
+        {
+            ("/api/workspaces/invalid/articles", "workspaceId"),
+            ($"{defaultPath}/invalid", "id"),
+            ($"{defaultPath}?parentId=", "parentId"),
+            ($"{defaultPath}?parentId=null", "parentId"),
+            ($"{defaultPath}?parentId={articleId:D}&parentId={articleId:D}", "parentId"),
+            ($"{defaultPath}?pageSize=1&pageSize=2", "pageSize"),
+            ($"{defaultPath}?pageSize=0", "pageSize"),
+            ($"{defaultPath}?pageSize=1&cursor={cursor}", "cursor"),
+            ($"{ownedPath}?pageSize=1&cursor={cursor}&parentId={articleId:D}", "cursor"),
+            ($"{ownedPath}?cursor=x&cursor=y", "cursor"),
+        })
+        {
+            var problem = await AssertProblemAsync(await client.GetAsync(url),
+                HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+            Assert.Equal(field, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+        foreach (var invalidParent in new object[] { 123, "null", "AAAAAAAA-BBBB-3333-4444-555555555555" })
+        {
+            var problem = await AssertProblemAsync(await client.PostAsJsonAsync(defaultPath,
+                new { title = "No", contentMarkdown = "", parentId = invalidParent }),
+                HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+            Assert.Equal("parentId", Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            var membership = await db.Memberships.SingleAsync(m => m.WorkspaceId == ownedId);
+            db.Entry(membership).Property(item => item.Role).CurrentValue = MembershipRole.Viewer;
+            var otherActor = new User(Guid.NewGuid(), "New owner", DateTimeOffset.UtcNow);
+            db.Users.Add(otherActor);
+            db.Memberships.Add(new Membership(ownedId, otherActor.Id, MembershipRole.Owner, DateTimeOffset.UtcNow));
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var path in new[] { ownedPath, $"/api/workspaces/{Guid.NewGuid():D}/articles" })
+        {
+            foreach (var response in new[]
+            {
+                await client.GetAsync($"{path}?pageSize=1&cursor={cursor}"),
+                await client.GetAsync($"{path}?parentId={articleId:D}"),
+                await client.GetAsync($"{path}/{articleId:D}"),
+                await client.PostAsJsonAsync(path, create),
+                await client.PutAsJsonAsync($"{path}/{articleId:D}", update),
+            })
+            {
+                var problem = await AssertProblemAsync(response, HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
+                Assert.Equal("Workspace not found.", problem.RootElement.GetProperty("title").GetString());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ScopedRoutes_HostedWithoutTrustedActorFailClosed()
+    {
+        await using var factory = new PostgreSqlDeniedArticleApiFactory();
+        using var client = factory.CreateClient();
+        var path = $"/api/workspaces/{Guid.NewGuid():D}/articles";
+        var articlePath = $"{path}/{Guid.NewGuid():D}";
+        foreach (var response in new[]
+        {
+            await client.GetAsync($"{path}?cursor=x&cursor=y"),
+            await client.GetAsync(articlePath),
+            await client.PostAsJsonAsync(path, new { title = "Denied", contentMarkdown = "" }),
+            await client.PutAsJsonAsync(articlePath, new { expectedRevisionVersion = 1, title = "Denied", contentMarkdown = "" }),
+        })
+        {
+            await AssertProblemAsync(response, HttpStatusCode.Forbidden, "urn:knowledge:problem:workspace-access-denied");
+        }
+    }
+
     [Fact]
     public async Task CreateReadAndUpdate_UseStableArticleContract()
     {
@@ -381,10 +584,15 @@ public sealed class ArticleEndpointTests
     {
         private readonly IWorkspaceContext? workspaceContext;
         private readonly bool ownsDatabase;
+        private readonly PersistenceProvider provider;
 
-        public ArticleApiFactory(IWorkspaceContext? workspaceContext = null, string? databasePath = null)
+        public ArticleApiFactory(
+            IWorkspaceContext? workspaceContext = null,
+            string? databasePath = null,
+            PersistenceProvider provider = PersistenceProvider.Sqlite)
         {
             this.workspaceContext = workspaceContext;
+            this.provider = provider;
             ownsDatabase = databasePath is null;
             DatabasePath = databasePath ?? Path.Combine(
                 Path.GetTempPath(),
@@ -398,6 +606,22 @@ public sealed class ArticleEndpointTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.ConfigureLogging(logging => logging.AddProvider(Logs));
+            if (provider == PersistenceProvider.PostgreSql)
+            {
+                var connectionString = Environment.GetEnvironmentVariable("KNOWLEDGE_TEST_POSTGRES");
+                Assert.False(string.IsNullOrWhiteSpace(connectionString),
+                    "scripts/verify.sh --integration configures PostgreSQL.");
+                builder.UseSetting("Persistence:Provider", "PostgreSql");
+                builder.UseSetting("Persistence:PostgreSqlConnectionString", connectionString);
+                builder.ConfigureServices(services =>
+                {
+                    services.AddScoped<LocalWorkspaceContext>();
+                    services.AddScoped<IWorkspaceContext>(sp => sp.GetRequiredService<LocalWorkspaceContext>());
+                    services.AddScoped<ITrustedActorContext>(sp => sp.GetRequiredService<LocalWorkspaceContext>());
+                });
+                return;
+            }
+
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -418,6 +642,27 @@ public sealed class ArticleEndpointTests
                     services.AddScoped(_ => workspaceContext);
                 }
             });
+        }
+
+        public async Task SeedPostgreSqlAsync()
+        {
+            if (provider != PersistenceProvider.PostgreSql)
+            {
+                return;
+            }
+
+            await using var scope = Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            await db.Database.EnsureDeletedAsync();
+            await db.Database.MigrateAsync();
+            var now = DateTimeOffset.UtcNow;
+            var ownerId = LocalWorkspaceContext.OwnerId;
+            var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+            db.AddRange(
+                new User(ownerId, "Test owner", now),
+                new Workspace(workspaceId, "Test workspace", ownerId, now),
+                new Membership(workspaceId, ownerId, MembershipRole.Owner, now));
+            await db.SaveChangesAsync();
         }
 
         public override async ValueTask DisposeAsync()

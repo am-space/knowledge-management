@@ -1,10 +1,9 @@
 # Knowledge application and HTTP contracts
 
-This page defines shipped Milestone 1 behavior and the agreed Milestone 2 contracts. The sections
-through Compatibility guidance describe the implemented local Article slice. In the
-[Milestone 2 section](#milestone-2-workspaces-and-navigation-contract), workspace operations and
-owner-authorized selection are implemented by issue #22. Scoped Article routes, listing, hierarchy,
-and browser navigation remain implementation requirements for issues #23 and #24.
+This page defines the legacy Article API and the
+[Milestone 2 API](#milestone-2-workspaces-and-navigation-contract) for personal workspaces,
+owner-authorized selection, and scoped Article discovery and editing. Browser navigation is tracked
+in issue #24.
 
 ## Trusted workspace context
 
@@ -156,8 +155,7 @@ decision behind these contracts.
 This contract resolves [issue #21](https://github.com/am-space/knowledge-management/issues/21).
 [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) extends the fixed local
 workspace decision to authorized selection on new routes. Existing routes keep their default scope.
-Workspace operations and the selection authorization service are shipped. Article listing, scoped
-Article routes, and frontend navigation implement the remaining contract separately.
+Workspace operations, selection authorization, and scoped Article routes are implemented.
 
 ### Trusted owner and request selection
 
@@ -243,8 +241,10 @@ deletion, ownership transfer, and membership mutations are unavailable.
 The scoped Article body contains every existing Article field plus `workspaceId` and `parentId`
 (UUID or JSON null). The workspace ID is server-confirmed context, not an authorization token.
 Create, get, and update use this same representation. Revision and exact Markdown semantics remain
-unchanged. Scoped update rejects any supplied `parentId`, even null or the current value, as a
-validation error; changing hierarchy is not a content update.
+unchanged. Scoped Article writes store UTC timestamps at microsecond precision, so the timestamp
+returned on a write matches subsequent reads on either provider. A scoped update returns a
+`parentId` validation error whenever the field is supplied, even if it is null or matches the
+current parent.
 Scoped get/update operate on active Articles with a committed current revision; otherwise they return
 Article-not-found. This does not change legacy behavior or introduce a status transition operation.
 
@@ -340,7 +340,7 @@ clarifies failures for the new surface; existing routes retain their current beh
 | --- | --- | --- |
 | No trusted actor, including current hosted PostgreSQL HTTP | `403`, `urn:knowledge:problem:workspace-access-denied` | None |
 | Well-formed workspace ID is missing or is not owned by actor | `404`, `urn:knowledge:problem:workspace-not-found` | None |
-| Empty workspace create or rename request body | `400`, `urn:knowledge:problem:validation` | `request` |
+| Empty or malformed workspace or scoped Article write body | `400`, `urn:knowledge:problem:validation` | `request` |
 | Malformed route or parent UUID | `400`, `urn:knowledge:problem:validation` | `workspaceId`, `id`, or `parentId` |
 | Invalid name/content/version/list query or supplied scoped-update parent | `400`, `urn:knowledge:problem:validation` | `name`, `title`, `contentMarkdown`, `expectedRevisionVersion`, `parentId`, `pageSize`, or `cursor` |
 | Article or selected parent absent/ineligible in authorized workspace | `404`, `urn:knowledge:problem:article-not-found` | None |
@@ -376,6 +376,5 @@ Existing clients need no migration. Scoped and legacy adapters delegate to the s
 Milestone 2 clients use scoped routes consistently, including for the default workspace. They must
 retain the full scoped Location or the `(workspaceId, id)` pair; a bare Article ID does not encode
 selection. The server-backed list discovers existing Articles independently of browser storage.
-The bootstrapped owner, workspace, memberships, node IDs, revisions, and current pointers survive
-upgrade unchanged. Any implementation-driven schema change requires CLI-generated migrations and
-upgrade tests for both providers. This contract change adds no runtime code or migrations.
+The Article navigation migration adds a listing index. The bootstrapped owner, workspace,
+memberships, node IDs, revisions, and current pointers survive the upgrade unchanged.

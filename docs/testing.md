@@ -50,13 +50,15 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Stale version rejection and two competing writers commit exactly one revision | `ArticleServiceTests` lifecycle and concurrent-update tests on both providers |
 | Injected create/update persistence failure and cancellation leave no partial writes | `ArticleServiceTests`, `ArticleEndpointTests`, and `KnowledgeMigrationTests` |
 | Two workspaces cannot read or update each other's Articles | Application tests on both providers; HTTP tests with two persisted owners/workspaces and unchanged-data checks |
-| Database rejects cross-workspace revision and current-pointer references | `KnowledgeMigrationTests` on SQLite and PostgreSQL |
-| Empty-to-latest migrations, repeat migration, no pending model changes | `KnowledgeMigrationTests` on both providers |
+| Database rejects self-parenting and cross-workspace parent, revision, and current-pointer references | `KnowledgeNodeTests` and `KnowledgeMigrationTests` on SQLite and PostgreSQL |
+| Provider migrations preserve existing root IDs, provenance, immutable revisions and current pointer and leave no pending model changes | `KnowledgeMigrationTests` on both providers |
 | HTTP success/error shapes, validation, cancellation and denied hosted context | `ArticleEndpointTests` |
 | Content-bearing database failures produce safe logs and generic responses | `ArticleEndpointTests.PersistenceFailure_RedactsLogsAndResponseAndRollsBack`; middleware unit tests |
 | Asynchronous tree/editor races, failed loading retry and browser-storage failures | `src/Knowledge.Web/src/App.test.tsx` |
 | Owner-authorized workspace create/list/get/rename, pagination ties, Viewer/Editor denial, request selection, rollback, and cancellation on both providers | `WorkspaceServiceTests` |
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
+| Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
+| Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
 implement PostgreSQL row-level security. Legacy Article HTTP tests inject a trusted second workspace
@@ -69,9 +71,8 @@ coverage.
 [new contracts](knowledge-contracts.md#milestone-2-workspaces-and-navigation-contract) and
 [browser behavior](frontend.md#milestone-2-navigation-contract-not-yet-implemented).
 The following scenario walkthrough defines expected results for that documentation decision.
-Issue #22 now has provider/application/HTTP evidence above. The remaining Article and frontend rows
-are requirements for issues #23 and #24, not executable evidence of their delivery. Integrated
-verification does not replace those feature-level checks.
+The workspace and Article backend evidence appears above. The browser scenarios below are
+acceptance requirements for issue #24. Integrated verification belongs to issue #25.
 
 | #21 criterion / scenario | Required result |
 | --- | --- |

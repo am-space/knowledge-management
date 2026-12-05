@@ -1,3 +1,4 @@
+using Knowledge.Server.Common;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Knowledge.Domain;
 using Knowledge.Server.Workspaces.Features;
@@ -10,10 +11,26 @@ public sealed class ArticleService(
     IWorkspaceContext workspaceContext,
     TimeProvider timeProvider)
 {
-    public async Task<ArticleResult> CreateAsync(
+    public Task<ArticleResult> CreateAsync(
         string? title,
         string? contentMarkdown,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CreateAsync(workspaceContext, title, contentMarkdown, null, cancellationToken);
+
+    public Task<ArticleResult> CreateAsync(
+        AuthorizedWorkspaceContext workspace,
+        string? title,
+        string? contentMarkdown,
+        Guid? parentId,
+        CancellationToken cancellationToken = default) =>
+        CreateAsync((IWorkspaceContext)workspace, title, contentMarkdown, parentId, cancellationToken);
+
+    private async Task<ArticleResult> CreateAsync(
+        IWorkspaceContext workspace,
+        string? title,
+        string? contentMarkdown,
+        Guid? parentId,
+        CancellationToken cancellationToken)
     {
         var validation = ValidateContent(title, contentMarkdown);
         if (validation is not null)
@@ -21,38 +38,156 @@ public sealed class ArticleService(
             return validation;
         }
 
-        var now = timeProvider.GetUtcNow();
+        var nodeId = Guid.NewGuid();
+        if (parentId == nodeId)
+        {
+            return new ArticleResult(ArticleResultStatus.ValidationFailed, Errors: new Dictionary<string, string[]>
+            {
+                ["parentId"] = ["An Article cannot be its own parent."],
+            });
+        }
+
+        // A child checks its parent in the same transaction that saves its initial revision.
+        await using var transaction = parentId is null
+            ? null
+            : await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        if (parentId is Guid selectedParent && !await Articles(workspace)
+            .AnyAsync(node => node.Id == selectedParent && node.CurrentRevisionId != null, cancellationToken))
+        {
+            return new ArticleResult(ArticleResultStatus.NotFound);
+        }
+
         var node = KnowledgeNode.CreateArticle(
-            Guid.NewGuid(),
-            workspaceContext.WorkspaceId,
+            nodeId,
+            workspace.WorkspaceId,
             Guid.NewGuid(),
             title!,
             contentMarkdown!,
-            workspaceContext.ActorId,
-            now);
+            workspace.ActorId,
+            GetTimestamp(workspace),
+            parentId);
 
+        var revision = node.CurrentRevision!;
         dbContext.KnowledgeNodes.Add(node);
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+        }
+        catch
+        {
+            dbContext.Entry(revision).State = EntityState.Detached;
+            dbContext.Entry(node).State = EntityState.Detached;
+            throw;
+        }
 
-        return new ArticleResult(ArticleResultStatus.Created, Map(node, node.CurrentRevision!));
+        return new ArticleResult(ArticleResultStatus.Created, Map(node, revision));
     }
 
-    public async Task<ArticleResult> GetAsync(
-        Guid nodeId,
+    public async Task<ArticlePageResult> ListAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid? parentId = null,
+        int pageSize = KeysetPagination.DefaultPageSize,
+        string? cursor = null,
         CancellationToken cancellationToken = default)
     {
-        var article = await FindCurrentArticleAsync(nodeId, cancellationToken);
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (pageSize is < 1 or > KeysetPagination.MaximumPageSize)
+        {
+            errors["pageSize"] = ["Page size must be between 1 and 100."];
+        }
+
+        var continuation = cursor is null ? null : KeysetPagination.Decode<CursorState>(cursor);
+        if (cursor is not null &&
+            (continuation is not { Version: 1, Operation: "articles" } ||
+             continuation.ActorId != workspace.ActorId || continuation.WorkspaceId != workspace.WorkspaceId ||
+             continuation.ParentId != parentId || continuation.PageSize != pageSize ||
+             continuation.Id == Guid.Empty || continuation.CreatedAt.Offset != TimeSpan.Zero))
+        {
+            errors["cursor"] = ["Cursor is invalid for this Article list."];
+        }
+
+        if (errors.Count != 0)
+        {
+            return new ArticlePageResult(ArticleResultStatus.ValidationFailed, Errors: errors);
+        }
+
+        if (parentId is Guid selectedParent && !await Articles(workspace)
+            .AnyAsync(node => node.Id == selectedParent && node.CurrentRevisionId != null, cancellationToken))
+        {
+            return new ArticlePageResult(ArticleResultStatus.NotFound);
+        }
+
+        var items = await ArticleListing.ReadAsync(
+            dbContext,
+            workspace.WorkspaceId,
+            parentId,
+            pageSize + 1,
+            continuation?.CreatedAt,
+            continuation?.Id,
+            cancellationToken);
+
+        string? nextCursor = null;
+        if (items.Count > pageSize)
+        {
+            items.RemoveAt(pageSize);
+            var last = items[^1];
+            nextCursor = KeysetPagination.Encode(new CursorState(
+                1, "articles", workspace.ActorId, workspace.WorkspaceId, parentId, pageSize, last.CreatedAt, last.Id));
+        }
+
+        return new ArticlePageResult(ArticleResultStatus.Found, new ArticlePage(items, nextCursor));
+    }
+
+    public Task<ArticleResult> GetAsync(
+        Guid nodeId,
+        CancellationToken cancellationToken = default) =>
+        GetAsync(workspaceContext, nodeId, cancellationToken);
+
+    public Task<ArticleResult> GetAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid nodeId,
+        CancellationToken cancellationToken = default) =>
+        GetAsync((IWorkspaceContext)workspace, nodeId, cancellationToken);
+
+    private async Task<ArticleResult> GetAsync(
+        IWorkspaceContext workspace,
+        Guid nodeId,
+        CancellationToken cancellationToken)
+    {
+        var article = await FindCurrentArticleAsync(workspace, nodeId, cancellationToken);
         return article is null
             ? new ArticleResult(ArticleResultStatus.NotFound)
             : new ArticleResult(ArticleResultStatus.Found, article);
     }
 
-    public async Task<ArticleResult> UpdateAsync(
+    public Task<ArticleResult> UpdateAsync(
         Guid nodeId,
         int expectedRevisionVersion,
         string? title,
         string? contentMarkdown,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        UpdateAsync(workspaceContext, nodeId, expectedRevisionVersion, title, contentMarkdown, cancellationToken);
+
+    public Task<ArticleResult> UpdateAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid nodeId,
+        int expectedRevisionVersion,
+        string? title,
+        string? contentMarkdown,
+        CancellationToken cancellationToken = default) =>
+        UpdateAsync((IWorkspaceContext)workspace, nodeId, expectedRevisionVersion, title, contentMarkdown, cancellationToken);
+
+    private async Task<ArticleResult> UpdateAsync(
+        IWorkspaceContext workspace,
+        Guid nodeId,
+        int expectedRevisionVersion,
+        string? title,
+        string? contentMarkdown,
+        CancellationToken cancellationToken)
     {
         var validation = ValidateUpdate(expectedRevisionVersion, title, contentMarkdown);
         if (validation is not null)
@@ -60,14 +195,12 @@ public sealed class ArticleService(
             return validation;
         }
 
-        var current = await dbContext.KnowledgeNodes
+        var current = await Articles(workspace)
             .AsNoTracking()
-            .Where(node =>
-                node.WorkspaceId == workspaceContext.WorkspaceId &&
-                node.Id == nodeId &&
-                node.Type == KnowledgeNodeType.Article)
+            .Where(node => node.Id == nodeId)
             .Select(node => new CurrentArticle(
                 node.Id,
+                node.ParentId,
                 node.CreatedAt,
                 node.CreatedBy,
                 node.CurrentRevisionId,
@@ -87,24 +220,22 @@ public sealed class ArticleService(
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var revision = new KnowledgeRevision(
             Guid.NewGuid(),
-            workspaceContext.WorkspaceId,
+            workspace.WorkspaceId,
             nodeId,
             checked(expectedRevisionVersion + 1),
             title!,
             contentMarkdown!,
-            workspaceContext.ActorId,
-            timeProvider.GetUtcNow());
+            workspace.ActorId,
+            GetTimestamp(workspace));
 
         dbContext.KnowledgeRevisions.Add(revision);
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
 
-            var updated = await dbContext.KnowledgeNodes
+            var updated = await Articles(workspace)
                 .Where(node =>
-                    node.WorkspaceId == workspaceContext.WorkspaceId &&
                     node.Id == nodeId &&
-                    node.Type == KnowledgeNodeType.Article &&
                     node.CurrentRevisionId == current.CurrentRevisionId)
                 .ExecuteUpdateAsync(
                     setters => setters.SetProperty(
@@ -117,6 +248,7 @@ public sealed class ArticleService(
                 await transaction.RollbackAsync(CancellationToken.None);
                 dbContext.Entry(revision).State = EntityState.Detached;
                 return await ResolveRejectedUpdateAsync(
+                        workspace,
                         nodeId,
                         expectedRevisionVersion,
                         cancellationToken)
@@ -132,6 +264,7 @@ public sealed class ArticleService(
             dbContext.Entry(revision).State = EntityState.Detached;
 
             var rejected = await ResolveRejectedUpdateAsync(
+                workspace,
                 nodeId,
                 expectedRevisionVersion,
                 cancellationToken);
@@ -156,17 +289,20 @@ public sealed class ArticleService(
                 KnowledgeNodeType.Article,
                 current.CreatedAt,
                 current.CreatedBy,
-                Map(revision)));
+                Map(revision))
+            {
+                WorkspaceId = workspace.WorkspaceId,
+                ParentId = current.ParentId,
+            });
     }
 
-    private async Task<Article?> FindCurrentArticleAsync(Guid nodeId, CancellationToken cancellationToken) =>
-        await dbContext.KnowledgeNodes
+    private async Task<Article?> FindCurrentArticleAsync(
+        IWorkspaceContext workspace,
+        Guid nodeId,
+        CancellationToken cancellationToken) =>
+        await Articles(workspace)
             .AsNoTracking()
-            .Where(node =>
-                node.WorkspaceId == workspaceContext.WorkspaceId &&
-                node.Id == nodeId &&
-                node.Type == KnowledgeNodeType.Article &&
-                node.CurrentRevision != null)
+            .Where(node => node.Id == nodeId && node.CurrentRevision != null)
             .Select(node => new Article(
                 node.Id,
                 node.Type,
@@ -178,20 +314,22 @@ public sealed class ArticleService(
                     node.CurrentRevision.Title,
                     node.CurrentRevision.ContentMarkdown,
                     node.CurrentRevision.CreatedAt,
-                    node.CurrentRevision.CreatedBy)))
+                    node.CurrentRevision.CreatedBy))
+                {
+                    WorkspaceId = node.WorkspaceId,
+                    ParentId = node.ParentId,
+                })
             .SingleOrDefaultAsync(cancellationToken);
 
     private async Task<ArticleResult?> ResolveRejectedUpdateAsync(
+        IWorkspaceContext workspace,
         Guid nodeId,
         int expectedRevisionVersion,
         CancellationToken cancellationToken)
     {
-        var version = await dbContext.KnowledgeNodes
+        var version = await Articles(workspace)
             .AsNoTracking()
-            .Where(node =>
-                node.WorkspaceId == workspaceContext.WorkspaceId &&
-                node.Id == nodeId &&
-                node.Type == KnowledgeNodeType.Article)
+            .Where(node => node.Id == nodeId)
             .Select(node => node.CurrentRevision == null ? (int?)null : node.CurrentRevision.Version)
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -203,6 +341,24 @@ public sealed class ArticleService(
         return version.Value != expectedRevisionVersion
             ? Conflict(version.Value)
             : null;
+    }
+
+    private IQueryable<KnowledgeNode> Articles(IWorkspaceContext workspace)
+    {
+        var workspaceId = workspace.WorkspaceId;
+        var articles = dbContext.KnowledgeNodes.Where(node =>
+            node.WorkspaceId == workspaceId && node.Type == KnowledgeNodeType.Article);
+        return workspace is AuthorizedWorkspaceContext
+            ? articles.Where(node => node.Status == KnowledgeNodeStatus.Active)
+            : articles;
+    }
+
+    private DateTimeOffset GetTimestamp(IWorkspaceContext workspace)
+    {
+        var now = timeProvider.GetUtcNow();
+        return workspace is AuthorizedWorkspaceContext
+            ? now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond))
+            : now;
     }
 
     private static ArticleResult? ValidateUpdate(
@@ -257,7 +413,11 @@ public sealed class ArticleService(
         node.Type,
         node.CreatedAt,
         node.CreatedBy,
-        Map(revision));
+        Map(revision))
+    {
+        WorkspaceId = node.WorkspaceId,
+        ParentId = node.ParentId,
+    };
 
     private static ArticleRevision Map(KnowledgeRevision revision) => new(
         revision.Id,
@@ -273,8 +433,19 @@ public sealed class ArticleService(
 
     private sealed record CurrentArticle(
         Guid Id,
+        Guid? ParentId,
         DateTimeOffset CreatedAt,
         Guid CreatedBy,
         Guid? CurrentRevisionId,
         int Version);
+
+    private sealed record CursorState(
+        int Version,
+        string Operation,
+        Guid ActorId,
+        Guid WorkspaceId,
+        Guid? ParentId,
+        int PageSize,
+        DateTimeOffset CreatedAt,
+        Guid Id);
 }

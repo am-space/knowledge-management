@@ -1,7 +1,9 @@
 using System.Data.Common;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Knowledge.Domain;
+using Knowledge.Server.Knowledge.Features;
 using Knowledge.Server.Workspaces.Domain;
+using Knowledge.Server.Workspaces.Features;
 using Microsoft.EntityFrameworkCore;
 
 namespace Knowledge.Server.IntegrationTests;
@@ -70,7 +72,7 @@ public sealed class KnowledgeMigrationTests
     }
 
     [Fact]
-    public async Task Sqlite_EmptyDatabaseMigratesToLatestAndEnforcesModel()
+    public async Task Sqlite_ArticleDataSurvivesUpgradeAndConstraintsAreEnforced()
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"knowledge-migration-{Guid.NewGuid():N}.db");
         try
@@ -90,7 +92,7 @@ public sealed class KnowledgeMigrationTests
 
     [Fact]
     [Trait("Category", "PostgreSql")]
-    public async Task PostgreSql_EmptyDatabaseMigratesToLatestAndEnforcesModel()
+    public async Task PostgreSql_ArticleDataSurvivesUpgradeAndConstraintsAreEnforced()
     {
         var connectionString = Environment.GetEnvironmentVariable("KNOWLEDGE_TEST_POSTGRES");
         Assert.False(
@@ -108,13 +110,9 @@ public sealed class KnowledgeMigrationTests
 
     private static async Task VerifyMigratedModel(KnowledgeDbContext context)
     {
-        await context.Database.MigrateAsync();
-        Assert.NotEmpty(await context.Database.GetAppliedMigrationsAsync());
-        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-        Assert.False(context.Database.HasPendingModelChanges());
-        await context.Database.MigrateAsync();
+        await context.Database.MigrateAsync(context.Database.GetMigrations().First());
 
-        var now = DateTimeOffset.UtcNow;
+        var now = new DateTimeOffset(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
         var owner = new User(Guid.NewGuid(), "Local owner", now);
         var workspace = new Workspace(Guid.NewGuid(), "Personal", owner.Id, now);
         var otherWorkspace = new Workspace(Guid.NewGuid(), "Other", owner.Id, now);
@@ -130,13 +128,40 @@ public sealed class KnowledgeMigrationTests
 
         context.AddRange(owner, workspace, otherWorkspace, membership, node);
         await context.SaveChangesAsync();
+        var trusted = new TrustedContext(workspace.Id, owner.Id);
+        var articles = new ArticleService(context, trusted, TimeProvider.System);
+        Assert.Equal(ArticleResultStatus.Updated, (await articles.UpdateAsync(node.Id, 1, "Edited article", "History")).Status);
+        var beforeUpgrade = Assert.IsType<Article>((await articles.GetAsync(node.Id)).Article);
+
+        await context.Database.MigrateAsync();
+        Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        Assert.False(context.Database.HasPendingModelChanges());
+        await context.Database.MigrateAsync();
         context.ChangeTracker.Clear();
 
         var storedNode = await context.KnowledgeNodes
             .Include(candidate => candidate.CurrentRevision)
             .SingleAsync(candidate => candidate.Id == node.Id);
-        Assert.Equal(1, storedNode.CurrentRevision?.Version);
-        Assert.Equal(node.CurrentRevisionId, storedNode.CurrentRevisionId);
+        Assert.Equal(2, storedNode.CurrentRevision?.Version);
+        Assert.Equal(beforeUpgrade.CurrentRevision.Id, storedNode.CurrentRevisionId);
+
+        var workspaces = new WorkspaceService(context, trusted, TimeProvider.System);
+        var scope = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(workspace.Id));
+        var root = Assert.Single((await articles.ListAsync(scope)).Page!.Items);
+        Assert.Equal(node.Id, root.Id);
+        Assert.Null(root.ParentId);
+        Assert.Equal(now, root.CreatedAt);
+        Assert.Equal(beforeUpgrade.CurrentRevision.Id, root.CurrentRevisionId);
+        Assert.Equal(beforeUpgrade, (await articles.GetAsync(scope, node.Id)).Article);
+        var history = await context.KnowledgeRevisions.AsNoTracking()
+            .Where(revision => revision.WorkspaceId == workspace.Id && revision.NodeId == node.Id)
+            .OrderBy(revision => revision.Version)
+            .ToListAsync();
+        Assert.Equal(new[] { node.CurrentRevisionId!.Value, beforeUpgrade.CurrentRevision.Id }, history.Select(revision => revision.Id));
+        Assert.Equal("# First article\n", history[0].ContentMarkdown);
+        Assert.Equal(owner.Id, history[0].CreatedBy);
+        Assert.Equal(now, history[0].CreatedAt);
 
         context.Entry(storedNode.CurrentRevision!).Property(revision => revision.Title).CurrentValue =
             "Mutated";
@@ -160,7 +185,7 @@ public sealed class KnowledgeMigrationTests
             SET "CurrentRevisionId" = {{foreignNode.CurrentRevisionId}}
             WHERE "Id" = {{node.Id}} AND "WorkspaceId" = {{workspace.Id}}
             """));
-        Assert.Equal(node.CurrentRevisionId, await context.KnowledgeNodes
+        Assert.Equal(beforeUpgrade.CurrentRevision.Id, await context.KnowledgeNodes
             .Where(candidate => candidate.Id == node.Id && candidate.WorkspaceId == workspace.Id)
             .Select(candidate => candidate.CurrentRevisionId)
             .SingleAsync());
@@ -181,5 +206,21 @@ public sealed class KnowledgeMigrationTests
             SET "CurrentRevisionId" = {{node.CurrentRevisionId}}
             WHERE "Id" = {{otherNode.Id}}
             """));
+
+        foreach (var invalidParent in new[] { otherNode.Id, foreignNode.Id })
+        {
+            await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "ParentId" = {invalidParent} WHERE "Id" = {otherNode.Id}
+                """));
+        }
+        Assert.Null(await context.KnowledgeNodes
+            .Where(candidate => candidate.WorkspaceId == workspace.Id && candidate.Id == otherNode.Id)
+            .Select(candidate => candidate.ParentId)
+            .SingleAsync());
+    }
+
+    private sealed record TrustedContext(Guid WorkspaceId, Guid ActorId) : IWorkspaceContext, ITrustedActorContext
+    {
+        public Guid DefaultWorkspaceId => WorkspaceId;
     }
 }

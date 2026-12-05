@@ -7,7 +7,12 @@ public sealed record Article(
     KnowledgeNodeType Type,
     DateTimeOffset CreatedAt,
     Guid CreatedBy,
-    ArticleRevision CurrentRevision);
+    ArticleRevision CurrentRevision)
+{
+    public Guid WorkspaceId { get; init; }
+
+    public Guid? ParentId { get; init; }
+}
 
 public sealed record ArticleRevision(
     Guid Id,
@@ -16,3 +21,15 @@ public sealed record ArticleRevision(
     string ContentMarkdown,
     DateTimeOffset CreatedAt,
     Guid CreatedBy);
+
+public sealed record ArticleSummary(
+    Guid Id,
+    Guid WorkspaceId,
+    Guid? ParentId,
+    string Title,
+    DateTimeOffset CreatedAt,
+    Guid CurrentRevisionId,
+    int CurrentRevisionVersion,
+    bool HasChildren);
+
+public sealed record ArticlePage(IReadOnlyList<ArticleSummary> Items, string? NextCursor);
