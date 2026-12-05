@@ -5,7 +5,10 @@ using Knowledge.Server.Knowledge.Features;
 using Knowledge.Server.Workspaces.Domain;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Infrastructure;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using SQLitePCL;
 
 namespace Knowledge.Server.IntegrationTests;
 
@@ -184,12 +187,24 @@ public sealed class KnowledgeMigrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
         context.ChangeTracker.Clear();
 
-        await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($$"""
+        var nextVersion = beforeUpgrade.CurrentRevision.Version + 1;
+        var crossWorkspaceRevision = await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($$"""
             INSERT INTO "KnowledgeRevisions"
                 ("Id", "WorkspaceId", "NodeId", "Version", "Title", "ContentMarkdown", "CreatedAt", "CreatedBy")
             VALUES
-                ({{Guid.NewGuid()}}, {{otherWorkspace.Id}}, {{node.Id}}, 2, 'Cross workspace', 'Invalid', {{now}}, {{owner.Id}})
+                ({{Guid.NewGuid()}}, {{otherWorkspace.Id}}, {{node.Id}}, {{nextVersion}}, 'Cross workspace', 'Invalid', {{now}}, {{owner.Id}})
             """));
+        if (context.Database.IsSqlite())
+        {
+            var failure = Assert.IsType<SqliteException>(crossWorkspaceRevision);
+            Assert.Equal(raw.SQLITE_CONSTRAINT_FOREIGNKEY, failure.SqliteExtendedErrorCode);
+        }
+        else
+        {
+            var failure = Assert.IsType<PostgresException>(crossWorkspaceRevision);
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, failure.SqlState);
+            Assert.Equal("FK_KnowledgeRevisions_KnowledgeNodes_WorkspaceId_NodeId", failure.ConstraintName);
+        }
 
         // Workspace filters protect reads; relational constraints also reject a cross-workspace pointer.
         var foreignNode = KnowledgeNode.CreateArticle(
