@@ -5,9 +5,12 @@
 - **Parent outcome:** [Issue #20](https://github.com/am-space/knowledge-management/issues/20)
 - **Roadmap:** [Knowledge Core MVP](../backlog/knowledge-core-mvp-plan.md)
 
-> [Verification issue #25](https://github.com/am-space/knowledge-management/issues/25) records the
-> combined delivery. This archive is part of the completing pull request. Close the parent and
-> milestone after the PR merges with passing CI and all exit criteria satisfied.
+> [PR #33](https://github.com/am-space/knowledge-management/pull/33) completes
+> [verification issue #25](https://github.com/am-space/knowledge-management/issues/25).
+> `scripts/verify.sh --all` passed locally with 22 backend unit, 21 frontend, 58 SQLite and
+> PostgreSQL integration, and 2 Chromium tests. The
+> [PR checks](https://github.com/am-space/knowledge-management/pull/33/checks) record CI verification.
+> The parent and milestone close after this PR merges with passing CI and all exit criteria satisfied.
 
 ## Outcome and scope
 
