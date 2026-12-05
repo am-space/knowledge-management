@@ -2,8 +2,8 @@
 
 This page defines the legacy Article API and the
 [Milestone 2 API](#milestone-2-workspaces-and-navigation-contract) for personal workspaces,
-owner-authorized selection, and scoped Article discovery and editing. Browser navigation is tracked
-in issue #24.
+owner-authorized selection, and scoped Article discovery and editing. The web client uses these
+scoped routes for [workspace selection and Article navigation](frontend.md#workspace-selection-and-article-navigation).
 
 ## Trusted workspace context
 
@@ -376,5 +376,7 @@ Existing clients need no migration. Scoped and legacy adapters delegate to the s
 Milestone 2 clients use scoped routes consistently, including for the default workspace. They must
 retain the full scoped Location or the `(workspaceId, id)` pair; a bare Article ID does not encode
 selection. The server-backed list discovers existing Articles independently of browser storage.
-The Article navigation migration adds a listing index. The bootstrapped owner, workspace,
-memberships, node IDs, revisions, and current pointers survive the upgrade unchanged.
+The Article navigation migration replaces the parent index to support ordered listing. The
+bootstrapped owner, workspace, memberships, node IDs, revisions, and current pointers survive the
+upgrade unchanged. Both providers verify root discovery and legacy and scoped reads from an
+upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).

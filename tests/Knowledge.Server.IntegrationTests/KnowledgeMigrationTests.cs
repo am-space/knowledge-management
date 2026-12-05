@@ -4,6 +4,7 @@ using Knowledge.Server.Knowledge.Domain;
 using Knowledge.Server.Knowledge.Features;
 using Knowledge.Server.Workspaces.Domain;
 using Knowledge.Server.Workspaces.Features;
+using Knowledge.Server.Workspaces.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Knowledge.Server.IntegrationTests;
@@ -110,11 +111,14 @@ public sealed class KnowledgeMigrationTests
 
     private static async Task VerifyMigratedModel(KnowledgeDbContext context)
     {
-        await context.Database.MigrateAsync(context.Database.GetMigrations().First());
+        var milestoneOne = context.Database.GetMigrations()
+            .Single(name => name.EndsWith("_InitialKnowledgeSchema", StringComparison.Ordinal));
+        await context.Database.MigrateAsync(milestoneOne);
+        Assert.Equal([milestoneOne], await context.Database.GetAppliedMigrationsAsync());
 
         var now = new DateTimeOffset(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
-        var owner = new User(Guid.NewGuid(), "Local owner", now);
-        var workspace = new Workspace(Guid.NewGuid(), "Personal", owner.Id, now);
+        var owner = new User(LocalWorkspaceContext.OwnerId, "Local owner", now);
+        var workspace = new Workspace(LocalWorkspaceContext.PersonalWorkspaceId, "Personal", owner.Id, now);
         var otherWorkspace = new Workspace(Guid.NewGuid(), "Other", owner.Id, now);
         var membership = new Membership(workspace.Id, owner.Id, MembershipRole.Owner, now);
         var node = KnowledgeNode.CreateArticle(
@@ -122,7 +126,7 @@ public sealed class KnowledgeMigrationTests
             workspace.Id,
             Guid.NewGuid(),
             "First article",
-            "# First article\n",
+            "# First article\r\n\r\nExact Markdown.  \r\n",
             owner.Id,
             now);
 
@@ -130,7 +134,9 @@ public sealed class KnowledgeMigrationTests
         await context.SaveChangesAsync();
         var trusted = new TrustedContext(workspace.Id, owner.Id);
         var articles = new ArticleService(context, trusted, TimeProvider.System);
-        Assert.Equal(ArticleResultStatus.Updated, (await articles.UpdateAsync(node.Id, 1, "Edited article", "History")).Status);
+        var initial = Assert.IsType<Article>((await articles.GetAsync(node.Id)).Article);
+        Assert.Equal(ArticleResultStatus.Updated,
+            (await articles.UpdateAsync(node.Id, 1, "Edited article", "# Revised\n\nMore Markdown.  \n")).Status);
         var beforeUpgrade = Assert.IsType<Article>((await articles.GetAsync(node.Id)).Article);
 
         await context.Database.MigrateAsync();
@@ -148,20 +154,30 @@ public sealed class KnowledgeMigrationTests
 
         var workspaces = new WorkspaceService(context, trusted, TimeProvider.System);
         var scope = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(workspace.Id));
-        var root = Assert.Single((await articles.ListAsync(scope)).Page!.Items);
+        Assert.Equal(owner.Id, scope.ActorId);
+        var workspacesPage = (await workspaces.ListAsync()).Page!;
+        Assert.Equal(workspace.Id, workspacesPage.DefaultWorkspaceId);
+        Assert.Equal(workspace.Id, Assert.Single(workspacesPage.Items).Id);
+        var articlePage = (await articles.ListAsync(scope)).Page!;
+        Assert.Null(articlePage.NextCursor);
+        var root = Assert.Single(articlePage.Items);
         Assert.Equal(node.Id, root.Id);
+        Assert.Equal(workspace.Id, root.WorkspaceId);
         Assert.Null(root.ParentId);
         Assert.Equal(now, root.CreatedAt);
+        Assert.Equal(beforeUpgrade.CurrentRevision.Title, root.Title);
+        Assert.Equal(beforeUpgrade.CurrentRevision.Version, root.CurrentRevisionVersion);
         Assert.Equal(beforeUpgrade.CurrentRevision.Id, root.CurrentRevisionId);
+        Assert.False(root.HasChildren);
         Assert.Equal(beforeUpgrade, (await articles.GetAsync(scope, node.Id)).Article);
+        Assert.Equal(beforeUpgrade, (await articles.GetAsync(node.Id)).Article);
         var history = await context.KnowledgeRevisions.AsNoTracking()
             .Where(revision => revision.WorkspaceId == workspace.Id && revision.NodeId == node.Id)
             .OrderBy(revision => revision.Version)
+            .Select(revision => new ArticleRevision(revision.Id, revision.Version, revision.Title,
+                revision.ContentMarkdown, revision.CreatedAt, revision.CreatedBy))
             .ToListAsync();
-        Assert.Equal(new[] { node.CurrentRevisionId!.Value, beforeUpgrade.CurrentRevision.Id }, history.Select(revision => revision.Id));
-        Assert.Equal("# First article\n", history[0].ContentMarkdown);
-        Assert.Equal(owner.Id, history[0].CreatedBy);
-        Assert.Equal(now, history[0].CreatedAt);
+        Assert.Equal([initial.CurrentRevision, beforeUpgrade.CurrentRevision], history);
 
         context.Entry(storedNode.CurrentRevision!).Property(revision => revision.Title).CurrentValue =
             "Mutated";

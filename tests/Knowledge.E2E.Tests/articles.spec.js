@@ -77,7 +77,7 @@ test('local Article survives create, preview, reopen, edit, conflict, and empty-
   await expect(page.getByText('Nothing to preview yet.')).toBeVisible()
 })
 
-test('discovers existing roots and paged nested Articles, and protects drafts during workspace switching', async ({ page }) => {
+test('rediscovers roots and paged children after reload, storage clearing, and a fresh browser context', async ({ browser, baseURL, page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const legacy = await page.request.post('/api/articles', {
     data: { title: 'Existing local Article', contentMarkdown: 'Already stored on the server.' },
@@ -133,6 +133,35 @@ test('discovers existing roots and paged nested Articles, and protects drafts du
   const nested = tree.getByRole('button', { name: 'Beyond the first page Revision 1' })
   await expect(nested).toHaveAttribute('aria-current', 'true')
   await expect(legacyRow).toHaveCount(0)
+  await tree.getByRole('button', { name: 'Collapse Research index' }).click()
+  await expect(nested).toHaveCount(0)
+  await expect(source).toHaveValue('# Nested draft\n\nKeep these spaces.  \n')
+
+  await page.reload()
+  await expect(workspace).toHaveValue(newWorkspaceId)
+  await tree.getByRole('button', { name: 'Expand Research index' }).click()
+  await expect(tree.getByRole('button', { name: 'Reference 1 Revision 1' })).toBeVisible()
+
+  const freshPage = await browser.newPage({ baseURL })
+  try {
+    await freshPage.goto('/')
+    const freshWorkspace = freshPage.getByRole('combobox', { name: 'Active workspace' })
+    const freshTree = freshPage.getByRole('navigation', { name: 'Knowledge tree' })
+    const freshSource = freshPage.getByRole('textbox', { name: 'Markdown source', exact: true })
+    await expect(freshWorkspace).toHaveValue(defaultId)
+    await freshTree.getByRole('button', { name: 'Existing local Article Revision 1' }).click()
+    await expect(freshSource).toHaveValue('Already stored on the server.')
+    await expect(freshTree.getByRole('button', { name: 'Research index Revision 1' })).toHaveCount(0)
+    await expect(workspace).toHaveValue(newWorkspaceId)
+    await freshWorkspace.selectOption({ label: 'Research notes' })
+    await freshTree.getByRole('button', { name: 'Expand Research index' }).click()
+    await freshTree.getByRole('button', { name: 'Load more child articles' }).click()
+    await freshTree.getByRole('button', { name: 'Beyond the first page Revision 1' }).click()
+    await expect(freshSource).toHaveValue('# Nested draft\n\nKeep these spaces.  \n')
+  } finally {
+    await freshPage.close()
+  }
+
   await page.evaluate(() => localStorage.clear())
   await page.reload()
   await expect(legacyRow).toBeVisible()

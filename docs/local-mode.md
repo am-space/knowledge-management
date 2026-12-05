@@ -90,10 +90,11 @@ Article after reload, switch to its workspace and expand its ancestor branches. 
 [frontend navigation](frontend.md#workspace-selection-and-article-navigation) for pagination,
 failed requests, and draft protection.
 
-Upgrade retains the original owner, workspace, memberships, Article IDs, null root parents, revision
-history, and current pointers. It does not reconstruct data from browser storage. Any required
-migration is generated and tested on both providers. The local profile remains single-process and
-personal; more owned workspaces do not introduce independent authenticated users.
+On startup an existing SQLite database applies the generated navigation index migration before
+resolving the original owner and personal workspace. The upgrade retains memberships, Article IDs,
+null root parents, exact Markdown, revision history, and current pointers. The browser discovers
+these rows through the scoped API. The migration and root discovery are verified from the
+Milestone 1 schema on both providers. See [testing](testing.md#executable-evidence).
 
 ## Preserved semantics
 

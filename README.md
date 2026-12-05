@@ -6,10 +6,11 @@ impact analysis, and consistency checking.
 
 ## Status
 
-The local SQLite profile provisions a personal workspace and supports creating, reopening, editing,
-and previewing Markdown Articles through React and HTTP. Saves create immutable revisions with
-explicit conflict detection. PostgreSQL integration tests exercise the same persistence behavior;
-hosted authentication, hierarchy operations, search, relations, and MCP remain future work.
+The local SQLite profile provisions a personal workspace. Use the web client to manage owned
+workspaces, discover saved Articles from the server, and create, reopen, edit, and preview Markdown
+Articles at the root or under an existing Article. Saves create immutable revisions with explicit
+conflict detection. SQLite and PostgreSQL integration tests verify persistence, isolation, and
+upgrades. Hosted authentication, hierarchy moves, search, relations, and MCP remain future work.
 
 ## Prerequisites and setup
 

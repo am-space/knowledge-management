@@ -84,7 +84,7 @@ changes, and relations require separate audit/version decisions before implement
 
 ## Related documentation
 
-- [Milestone 2 plan](../milestone-2-navigation-workspaces-plan.md)
+- [Milestone 2 plan](../archive/milestone-2-navigation-workspaces-plan.md)
 - [Knowledge application and HTTP contracts](../knowledge-contracts.md)
 - [Local mode](../local-mode.md)
 - [Web frontend](../frontend.md)
