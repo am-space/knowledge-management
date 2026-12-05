@@ -1,20 +1,22 @@
 # Knowledge application and HTTP contracts
 
 This page defines shipped Milestone 1 behavior and the agreed Milestone 2 contracts. The sections
-through Compatibility guidance describe the implemented local Article slice. The final
-[Milestone 2 section](#milestone-2-workspaces-and-navigation-contract) specifies implementation
-requirements; its routes and behavior are not available yet.
+through Compatibility guidance describe the implemented local Article slice. In the
+[Milestone 2 section](#milestone-2-workspaces-and-navigation-contract), workspace operations and
+owner-authorized selection are implemented by issue #22. Scoped Article routes, listing, hierarchy,
+and browser navigation remain implementation requirements for issues #23 and #24.
 
 ## Trusted workspace context
 
 Every knowledge operation receives an application-owned `WorkspaceContext` containing the active
 workspace and actor identities. Presentation adapters resolve this context before invoking a
-knowledge use case. Article routes and request bodies do not accept a workspace ID.
+knowledge use case. Legacy Article routes and request bodies do not accept a workspace ID.
 
 In local mode, startup idempotently provisions one configured local owner, that owner's membership,
-and one personal workspace. The local host resolves every request to that owner and workspace. A
-database ID, path, header, query parameter, route value, or request-body value supplied by a client
-must not select or override them. Hosted mode will replace this resolver with authenticated
+and one personal workspace. The local host resolves legacy Article requests to that owner and
+original workspace. A database ID, path, header, query parameter, route value, or request-body value
+supplied by a client must not override that legacy scope. New workspace routes permit owner-authorized
+workspace selection as described below. Hosted mode will replace this resolver with authenticated
 principal and membership resolution without changing knowledge use cases or Article contracts.
 
 Persistence queries and mutations still include the trusted workspace ID. When an Article ID does
@@ -125,16 +127,17 @@ credentials, database details, or exception text.
 
 ## Diagnostic allowlist
 
-Article error logs contain a fixed event message, request trace ID, and exception type name.
+API error logs contain a fixed event message, request trace ID, and exception type name.
 They omit exception objects, messages, stacks, request bodies, titles, and Markdown. EF Core
 sensitive-data logging is disabled, and its save-failure and query-iteration-failure events are
 suppressed because they include raw provider exceptions even when parameter logging is disabled.
-SQL command diagnostics retain parameter placeholders; the Article middleware supplies the safe
+SQL command diagnostics retain parameter placeholders; the API middleware supplies the safe
 correlated error event. The generic `500` body contains only `type`, `title`, `status`, and `traceId`.
 Other problem bodies add only the documented validation fields or current revision version.
 
-These guarantees cover the shipped Article request path. Hosted authentication, future request/body
-logging, and additional diagnostics require their own privacy review before being enabled.
+These guarantees cover the shipped Article and workspace request paths. Hosted authentication,
+future request/body logging, and additional diagnostics require their own privacy review before
+being enabled.
 
 ## Compatibility guidance
 
@@ -153,7 +156,8 @@ decision behind these contracts.
 This contract resolves [issue #21](https://github.com/am-space/knowledge-management/issues/21).
 [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) extends the fixed local
 workspace decision to authorized selection on new routes. Existing routes keep their default scope.
-The workspace, listing, and frontend deliveries implement this contract separately.
+Workspace operations and the selection authorization service are shipped. Article listing, scoped
+Article routes, and frontend navigation implement the remaining contract separately.
 
 ### Trusted owner and request selection
 
@@ -211,13 +215,16 @@ still applies):
 List returns only owned workspaces. `defaultWorkspaceId` identifies the authorized bootstrapped
 workspace on every page, even when its item is on another page. If that default can no longer be
 authorized, list returns the workspace-access-denied `403` instead of exposing an unauthorized ID
-or choosing another default. Explicit owned-workspace operations do not depend on default selection.
+or choosing another default. This problem uses the title `Workspace access denied.` Explicit
+owned-workspace operations do not depend on default selection.
 
 `name` is a required non-null string, trimmed using the existing domain whitespace rules, with
 1–200 UTF-16 code units after trimming. Duplicate names are allowed; IDs distinguish workspaces.
 Creation generates a new ID and atomically inserts the workspace and the trusted actor's `Owner`
-membership. A failure or cancellation observed before transaction commit leaves neither record;
-after commit, both records are durable even if the request is canceled or its response is lost.
+membership. The creation timestamp is truncated to microseconds before saving so create and later
+reads report the same value on both providers. A failure or cancellation observed before transaction
+commit leaves neither record; after commit, both records are durable even if the request is canceled
+or its response is lost.
 No input can assign a different owner.
 Rename preserves ID, `CreatedAt`, `CreatedBy`, and memberships. An identical normalized name is a
 successful no-op. Concurrent renames use the last committed name; workspace names are mutable labels
@@ -333,6 +340,7 @@ clarifies failures for the new surface; existing routes retain their current beh
 | --- | --- | --- |
 | No trusted actor, including current hosted PostgreSQL HTTP | `403`, `urn:knowledge:problem:workspace-access-denied` | None |
 | Well-formed workspace ID is missing or is not owned by actor | `404`, `urn:knowledge:problem:workspace-not-found` | None |
+| Empty workspace create or rename request body | `400`, `urn:knowledge:problem:validation` | `request` |
 | Malformed route or parent UUID | `400`, `urn:knowledge:problem:validation` | `workspaceId`, `id`, or `parentId` |
 | Invalid name/content/version/list query or supplied scoped-update parent | `400`, `urn:knowledge:problem:validation` | `name`, `title`, `contentMarkdown`, `expectedRevisionVersion`, `parentId`, `pageSize`, or `cursor` |
 | Article or selected parent absent/ineligible in authorized workspace | `404`, `urn:knowledge:problem:article-not-found` | None |
@@ -347,10 +355,8 @@ Thus a missing workspace and another owner's workspace have indistinguishable re
 an Article or cursor from elsewhere is also supplied. Never return a revision-conflict version from
 outside the authorized workspace.
 
-For workspace list/create, a missing trusted actor uses the same workspace-access-denied status and
-problem type, with the neutral title `A trusted actor is required.` These operations do not require
-an active workspace, so they must not use the legacy active-workspace title. Existing legacy Article
-routes retain their current title and response contract.
+Workspace operations use the title `A trusted actor is required.` when the trusted actor is missing.
+Existing legacy Article routes retain their current title and response contract.
 
 Responses expose only the documented workspace, scoped Article, summary, page, and error fields.
 Validation messages describe the rule without echoing names, content, or cursors. Extend the shipped

@@ -13,6 +13,13 @@ internal static class ArticleProblems
             statusCode: StatusCodes.Status400BadRequest,
             extensions: Extensions(context, ("errors", errors)));
 
+    public static IResult InvalidRequest(HttpContext context) => Validation(
+        context,
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["request"] = ["The request body is invalid."],
+        });
+
     public static IResult NotFound(HttpContext context) => Results.Problem(
         type: "urn:knowledge:problem:article-not-found",
         title: "Article not found.",
