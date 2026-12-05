@@ -72,8 +72,12 @@ Do not create empty architectural layers merely to match a diagram. Add module-i
 - Before the first task commit, create or switch to a dedicated branch. Unless the user specifies a
   name, use `feature/<short-description>` for enhancements and `fix/<short-description>` for bugs.
 - Preserve unrelated staged and working-tree changes; do not include them in task commits.
-- Do not commit, push, or open a pull request unless the user authorizes it.
-- Target `master` when a pull request is requested.
+- An assignment to implement an issue authorizes the agent to commit and push its task branch.
+  Once the implementation meets the issue's acceptance criteria and passes the required checks,
+  open a pull request against `master` for review.
+- The implementing agent owns review follow-up on that PR. Apply and verify requested fixes,
+  commit and push them to the same branch, and reply in the original review threads as described
+  in [Starting and delivering work](docs/work-tracking.md#starting-and-delivering-work).
 
 ## Architecture
 

@@ -258,6 +258,12 @@ implementation notes only when a constraint or previously accepted decision requ
 - Keep partially delivered parent outcomes open until their exit criteria and required sub-issues
   are complete.
 
+When a reviewer requests changes, the implementing agent takes the issue back to `In progress`,
+applies the fixes, and runs the relevant checks. Commit the verified changes, push them to the
+existing PR branch, and reply in each original thread with the commit and the verification result.
+If a comment needs clarification or the implementation already meets the requirement, explain why
+in that thread. Return the issue to `In review` when the revision is ready.
+
 An issue is done only when:
 
 - every acceptance criterion is satisfied;
