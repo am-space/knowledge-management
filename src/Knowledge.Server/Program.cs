@@ -37,6 +37,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 });
 app.MapArticleEndpoints();
 app.MapWorkspaceEndpoints();
+app.MapScopedArticleEndpoints();
 
 app.Run();
 

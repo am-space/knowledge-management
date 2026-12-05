@@ -2,10 +2,11 @@
 
 ## System shape
 
-The application is a feature-oriented modular monolith implemented with .NET 10 and ASP.NET Core. It
-exposes Article and personal workspace application services through HTTP. The React client currently
-uses the Article routes. During development,
-Vite serves the client and proxies HTTP requests. MCP and production client hosting are deferred.
+The application is a feature-oriented modular monolith implemented with .NET 10 and ASP.NET Core.
+It exposes Article and personal workspace application services through HTTP. Scoped Article routes
+authorize the route workspace for each request and support root and direct-child navigation. The
+React client uses the legacy Article routes. During development, Vite serves the client and proxies
+HTTP requests. MCP and production client hosting are deferred.
 
 ```mermaid
 flowchart TD
@@ -14,6 +15,7 @@ flowchart TD
     Http --> WorkspaceService["WorkspaceService"]
     Context["Trusted local actor and default workspace"] --> WorkspaceService
     Context --> ArticleService
+    WorkspaceService -->|"Authorized route workspace"| ArticleService
     WorkspaceService --> Domain["Workspace ownership"]
     ArticleService --> RevisionDomain["Nodes and immutable revisions"]
     WorkspaceService --> Persistence["EF Core persistence"]

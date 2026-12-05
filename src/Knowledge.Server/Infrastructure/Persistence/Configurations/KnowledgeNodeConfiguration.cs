@@ -51,7 +51,7 @@ public sealed class KnowledgeNodeConfiguration : IEntityTypeConfiguration<Knowle
             .OnDelete(DeleteBehavior.Restrict);
 
         builder.Navigation(node => node.Revisions).UsePropertyAccessMode(PropertyAccessMode.Field);
-        builder.HasIndex(node => new { node.WorkspaceId, node.ParentId });
+        builder.HasIndex(node => new { node.WorkspaceId, node.ParentId, node.CreatedAt, node.Id });
         builder.HasIndex(node => new { node.WorkspaceId, node.Type, node.Status });
     }
 }

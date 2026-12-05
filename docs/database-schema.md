@@ -1,7 +1,7 @@
 # Conceptual database schema
 
-This document describes the provider-neutral relational model. The Milestone 1 identity, workspace,
-Article node, and revision subset is implemented through EF Core; later sections remain conceptual.
+This document describes the provider-neutral relational model. Identity, personal workspaces,
+Article nodes, and immutable revisions are implemented through EF Core.
 
 ## Identity and tenancy
 
@@ -63,18 +63,19 @@ CreatedAt
 CreatedBy
 ```
 
-The node carries stable identity and current structural state. A node cannot be its own parent;
-hierarchy cycles and cross-workspace parents must be rejected when hierarchy operations ship.
-Milestone 1 has no hierarchy operations: Articles are roots, and `ParentId` remains null.
+The node carries stable identity and current structural state. Milestone 1 Articles were created
+as roots with a null `ParentId`. Scoped creation can also assign an existing Article as a parent.
 
-The accepted Milestone 2 contract permits `ParentId` assignment only at creation. The immutable
+The Milestone 2 contract permits `ParentId` assignment only at creation. The immutable
 initial parent, node `CreatedBy`, and node `CreatedAt` attribute that structural choice; parent
 assignment commits with revision 1 and the current pointer. Content edits cannot change the parent.
 Existing roots retain their null parent and original provenance. The existing composite parent
-foreign key and self-parent check reinforce workspace and identity constraints; application rules
-also require an eligible existing Article parent. No new schema or hierarchy operation is shipped
-by the contract decision. Future moves require an explicit history design before changing this
-creation-only field. See [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md).
+foreign key and self-parent check reinforce workspace and identity constraints. The application
+verifies that the parent is an active Article with a committed current revision in the same
+workspace. The `(WorkspaceId, ParentId, CreatedAt, Id)` index supports listing roots and direct
+children in creation order. The CLI-generated migration replaces the shorter parent index
+without changing stored Article or revision rows. Future moves require an explicit history design.
+See [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md).
 
 ### KnowledgeRevision
 
@@ -135,11 +136,10 @@ or cross-workspace results.
 | Tenant isolation | Application checks; possible future RLS | Application checks in a single-process profile |
 | Migrations | `PostgreSqlKnowledgeDbContext` history | `SqliteKnowledgeDbContext` history |
 
-Hierarchy traversal, relations, keyword search, and vector search in this table are planned, not
-shipped capabilities. Migration tests apply both provider histories to empty databases, reject model
-drift, and exercise cross-workspace revision and current-pointer constraints. The database itself
-does not provide read authorization or PostgreSQL row-level security; application queries carry
-explicit workspace predicates.
+Ancestor and recursive traversal, relations, keyword search, and vector search remain planned.
+Migration tests upgrade databases with existing Article history, reject model drift, and exercise
+parent, revision, and current-pointer constraints on both providers. Application queries carry
+explicit workspace predicates for read authorization.
 
 Database constraints and indexes must reinforce domain invariants on both providers. PostgreSQL must
 not be reduced to SQLite's lowest common denominator.

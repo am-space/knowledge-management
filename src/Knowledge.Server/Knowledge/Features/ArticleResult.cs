@@ -15,3 +15,8 @@ public sealed record ArticleResult(
     Article? Article = null,
     IReadOnlyDictionary<string, string[]>? Errors = null,
     int? CurrentRevisionVersion = null);
+
+public sealed record ArticlePageResult(
+    ArticleResultStatus Status,
+    ArticlePage? Page = null,
+    IReadOnlyDictionary<string, string[]>? Errors = null);

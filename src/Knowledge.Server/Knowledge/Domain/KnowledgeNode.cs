@@ -15,14 +15,20 @@ public sealed class KnowledgeNode
         string title,
         string contentMarkdown,
         Guid createdBy,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt,
+        Guid? parentId = null)
     {
         ValidateIdentity(id, workspaceId, createdBy);
+        if (parentId == id)
+        {
+            throw new ArgumentException("An Article cannot be its own parent.", nameof(parentId));
+        }
 
         var node = new KnowledgeNode
         {
             Id = id,
             WorkspaceId = workspaceId,
+            ParentId = parentId,
             Type = KnowledgeNodeType.Article,
             Status = KnowledgeNodeStatus.Active,
             CreatedBy = createdBy,

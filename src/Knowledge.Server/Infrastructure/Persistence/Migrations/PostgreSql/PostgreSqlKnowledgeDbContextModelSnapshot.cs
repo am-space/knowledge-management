@@ -56,11 +56,11 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
 
                     b.HasIndex("CreatedBy");
 
-                    b.HasIndex("WorkspaceId", "ParentId");
-
                     b.HasIndex("WorkspaceId", "Id", "CurrentRevisionId");
 
                     b.HasIndex("WorkspaceId", "Type", "Status");
+
+                    b.HasIndex("WorkspaceId", "ParentId", "CreatedAt", "Id");
 
                     b.ToTable("KnowledgeNodes", null, t =>
                         {

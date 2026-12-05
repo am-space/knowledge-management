@@ -105,6 +105,15 @@ public sealed class KnowledgeNodeTests
     }
 
     [Fact]
+    public void CreateArticle_RejectsSelfParent()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Throws<ArgumentException>("parentId", () => KnowledgeNode.CreateArticle(
+            id, Guid.NewGuid(), Guid.NewGuid(), "Article", "", Guid.NewGuid(), DateTimeOffset.UtcNow, id));
+    }
+
+    [Fact]
     public void AddRevision_RejectsMissingRevisionIdentityWithoutPartialRevision()
     {
         var node = CreateArticle();

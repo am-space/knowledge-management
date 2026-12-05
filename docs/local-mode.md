@@ -36,6 +36,7 @@ shown in `.env.example`.
 - Automatically create or select a personal workspace.
 - Create, list, inspect, and rename owner-authorized personal workspaces through HTTP.
 - Create, reopen, edit, preview, and save Articles through the web client and HTTP.
+- List workspace roots and direct children and create nested Articles through scoped HTTP routes.
 - Preserve immutable revisions and report stale saves as conflicts.
 
 MCP, export/import, and hosted authentication are not yet available. Start the web client separately
@@ -68,25 +69,22 @@ needed by the future authenticated server profile. See
 [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) adds personal workspace
 management and authorized selection while retaining the bootstrap identities and existing Article
 routes. The [Milestone 2 contract](knowledge-contracts.md#milestone-2-workspaces-and-navigation-contract)
-defines the exact routes, shapes, pagination, validation, and errors. Workspace operations now ship;
-scoped Article routes and browser navigation remain pending.
+defines the routes, response shapes, pagination, validation, and errors. Browser navigation is
+tracked in issue #24.
 
 The trusted local owner may create, list, rename, and select workspaces where they have an `Owner`
 membership. Creation establishes that membership atomically. Workspace names may repeat; stable IDs
 identify them. Rename does not alter identity or bootstrap provenance, and startup must not reset a
 saved rename from configuration. Owner, editor, and viewer role management and sharing are deferred.
 
-The host still supplies actor identity. `GET /api/workspaces/{workspaceId}` validates a selection;
-the application authorization service can then return an immutable context for future scoped Article
-routes. Every request makes its own selection; no global selected-workspace setting, cookie, or
-client identity override is introduced. Missing and unowned explicit selections both return `404`
-without falling back. An unavailable trusted actor still returns `403`. PostgreSQL development
-hosting remains denied; trusted provider test contexts do not imply hosted authentication is
-implemented.
+The host supplies actor identity. `GET /api/workspaces/{workspaceId}` validates a selection, and each
+scoped Article request independently resolves its route workspace through the same authorization
+service. Missing and unowned selections both return `404`. An unavailable trusted actor returns
+`403`, including in the PostgreSQL profile until hosted authentication is available.
 
 Existing `/api/articles` clients always use the original personal workspace. Creating or selecting
 another workspace never changes their default. The current browser client still uses the legacy
-Article routes. Issue #24 will consume scoped routes from #23 and choose the authorized default ID
+Article routes. Issue #24 will consume the scoped routes and choose the authorized default ID
 from the workspace list, then discover roots and nested content through server continuation pages.
 
 Once browser navigation ships, optional browser preferences may remember workspace, selected Article,
@@ -110,8 +108,8 @@ simplified local-only domain model.
 
 ## Search capabilities
 
-Keyword search, hierarchy traversal, and graph relations are not implemented. The planned local
-implementations are SQLite FTS5, recursive CTEs, and indexed relational tables respectively.
+Local plans use SQLite FTS5 for keyword search, recursive CTEs for recursive hierarchy traversal,
+and indexed relational tables for graph relations.
 
 Local vector search is not part of the accepted initial profile. The application must expose search
 capabilities explicitly so callers can omit semantic similarity when it is unavailable. A local
