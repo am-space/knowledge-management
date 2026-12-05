@@ -221,8 +221,10 @@ owned-workspace operations do not depend on default selection.
 `name` is a required non-null string, trimmed using the existing domain whitespace rules, with
 1–200 UTF-16 code units after trimming. Duplicate names are allowed; IDs distinguish workspaces.
 Creation generates a new ID and atomically inserts the workspace and the trusted actor's `Owner`
-membership. A failure or cancellation observed before transaction commit leaves neither record;
-after commit, both records are durable even if the request is canceled or its response is lost.
+membership. The creation timestamp is truncated to microseconds before saving so create and later
+reads report the same value on both providers. A failure or cancellation observed before transaction
+commit leaves neither record; after commit, both records are durable even if the request is canceled
+or its response is lost.
 No input can assign a different owner.
 Rename preserves ID, `CreatedAt`, `CreatedBy`, and memberships. An identical normalized name is a
 successful no-op. Concurrent renames use the last committed name; workspace names are mutable labels
@@ -338,6 +340,7 @@ clarifies failures for the new surface; existing routes retain their current beh
 | --- | --- | --- |
 | No trusted actor, including current hosted PostgreSQL HTTP | `403`, `urn:knowledge:problem:workspace-access-denied` | None |
 | Well-formed workspace ID is missing or is not owned by actor | `404`, `urn:knowledge:problem:workspace-not-found` | None |
+| Empty workspace create or rename request body | `400`, `urn:knowledge:problem:validation` | `request` |
 | Malformed route or parent UUID | `400`, `urn:knowledge:problem:validation` | `workspaceId`, `id`, or `parentId` |
 | Invalid name/content/version/list query or supplied scoped-update parent | `400`, `urn:knowledge:problem:validation` | `name`, `title`, `contentMarkdown`, `expectedRevisionVersion`, `parentId`, `pageSize`, or `cursor` |
 | Article or selected parent absent/ineligible in authorized workspace | `404`, `urn:knowledge:problem:article-not-found` | None |

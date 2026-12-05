@@ -31,8 +31,9 @@ public sealed class WorkspaceService(
         }
 
         var now = timeProvider.GetUtcNow();
-        var workspace = new Workspace(Guid.NewGuid(), name!, actorId, now);
-        var membership = new Membership(workspace.Id, actorId, MembershipRole.Owner, now);
+        var createdAt = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        var workspace = new Workspace(Guid.NewGuid(), name!, actorId, createdAt);
+        var membership = new Membership(workspace.Id, actorId, MembershipRole.Owner, createdAt);
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         dbContext.Workspaces.Add(workspace);
         dbContext.Memberships.Add(membership);

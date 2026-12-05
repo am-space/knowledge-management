@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Knowledge.Server.Infrastructure.Persistence;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Knowledge.Server.IntegrationTests;
 
@@ -138,6 +140,29 @@ public sealed class WorkspaceEndpointTests
             Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty(
                 query.StartsWith("cursor", StringComparison.Ordinal) ? "cursor" : "pageSize", out _));
         }
+    }
+
+    [Theory]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    public async Task WorkspaceWrites_WithEmptyJsonBody_ReturnProblemDetailsInProduction(string method)
+    {
+        await using var baseFactory = new WorkspaceApiFactory();
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.UseEnvironment(Environments.Production));
+        using var client = factory.CreateClient();
+        var path = method == "POST"
+            ? "/api/workspaces"
+            : $"/api/workspaces/{LocalWorkspaceContext.PersonalWorkspaceId:D}";
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = new StringContent(string.Empty, Encoding.UTF8, "application/json"),
+        };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+        Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("request", out _));
     }
 
     [Fact]

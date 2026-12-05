@@ -116,6 +116,34 @@ public sealed class WorkspaceServiceTests
     [InlineData(PersistenceProvider.Sqlite)]
     [InlineData(PersistenceProvider.PostgreSql)]
     [Trait("Category", "PostgreSql")]
+    public async Task WorkspaceCreation_TimestampMatchesPersistedValue(PersistenceProvider provider)
+    {
+        await using var database = await TestDatabase.CreateAsync(provider);
+        var ownerId = Guid.NewGuid();
+        var expectedCreatedAt = new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero).AddMicroseconds(123456);
+        database.Context.Users.Add(new User(ownerId, "Owner", expectedCreatedAt));
+        await database.Context.SaveChangesAsync();
+
+        var actor = new TestActorContext(ownerId, Guid.NewGuid());
+        var clock = new FixedTimeProvider(expectedCreatedAt.AddTicks(7));
+        var service = new WorkspaceService(database.Context, actor, clock);
+        var created = await service.CreateAsync("Workspace");
+        Assert.Equal(WorkspaceResultStatus.Created, created.Status);
+        Assert.NotNull(created.Workspace);
+
+        await using var readContext = database.CreateContext();
+        var readService = new WorkspaceService(readContext, actor, clock);
+        var fetched = await readService.GetAsync(created.Workspace.Id);
+
+        Assert.NotNull(fetched);
+        Assert.Equal(created.Workspace.CreatedAt, fetched.CreatedAt);
+        Assert.Equal(expectedCreatedAt, fetched.CreatedAt);
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
     public async Task FailedOwnerMembershipInsert_RollsBackWorkspace(PersistenceProvider provider)
     {
         await using var database = await TestDatabase.CreateAsync(provider);

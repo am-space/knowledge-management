@@ -9,6 +9,7 @@ public sealed class ArticleExceptionMiddleware(
 {
     public async Task InvokeAsync(HttpContext context, IWorkspaceContext workspaceContext)
     {
+        var isWorkspaceRequest = context.Request.Path.StartsWithSegments("/api/workspaces");
         try
         {
             if (context.Request.Path.StartsWithSegments("/api/articles"))
@@ -18,6 +19,13 @@ public sealed class ArticleExceptionMiddleware(
             }
 
             await next(context);
+
+            // In Production, endpoint binding can return a bare 400 without throwing.
+            if (isWorkspaceRequest && context.Response is
+                { StatusCode: StatusCodes.Status400BadRequest, HasStarted: false, ContentType: null, ContentLength: null })
+            {
+                await ArticleProblems.InvalidRequest(context).ExecuteAsync(context);
+            }
         }
         catch (WorkspaceAccessDeniedException exception)
         {
@@ -26,7 +34,7 @@ public sealed class ArticleExceptionMiddleware(
                 throw;
             }
 
-            var result = context.Request.Path.StartsWithSegments("/api/workspaces")
+            var result = isWorkspaceRequest
                 ? WorkspaceProblems.AccessDenied(context, exception.MissingTrustedActor)
                 : ArticleProblems.WorkspaceAccessDenied(context);
             await result.ExecuteAsync(context);
@@ -42,13 +50,7 @@ public sealed class ArticleExceptionMiddleware(
                 throw;
             }
 
-            await ArticleProblems.Validation(
-                    context,
-                    new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["request"] = ["The request body is invalid."],
-                    })
-                .ExecuteAsync(context);
+            await ArticleProblems.InvalidRequest(context).ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
