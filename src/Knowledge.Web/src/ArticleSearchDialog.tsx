@@ -1,6 +1,6 @@
 import SearchOutlined from '@mui/icons-material/SearchOutlined'
 import { Alert, Box, Button, Dialog, DialogContent, DialogTitle, List, ListItemButton, Stack, TextField, Typography, useMediaQuery, useTheme } from '@mui/material'
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { searchArticles, type ArticleSearchHit, type ArticleSearchPage } from './articleClient'
 import { errorMessage, type ApiError } from './httpClient'
 import { usePagedList } from './usePagedList'
@@ -9,11 +9,12 @@ interface SearchProps {
   workspaceId: string
   openingArticle: boolean
   openError?: ApiError
+  onClearOpenError: () => void
   onOpen: (id: string) => void
   onClose: () => void
 }
 
-export default function ArticleSearchDialog({ workspaceId, openingArticle, openError, onOpen, onClose }: SearchProps) {
+export default function ArticleSearchDialog({ workspaceId, openingArticle, openError, onClearOpenError, onOpen, onClose }: SearchProps) {
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState<{ query: string; attempt: number } | null>(null)
   const queryInput = useRef<HTMLInputElement>(null)
@@ -43,12 +44,17 @@ export default function ArticleSearchDialog({ workspaceId, openingArticle, openE
       <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1} onSubmit={(event) => {
         event.preventDefault()
         if (!query.trim() || openingArticle) return
+        onClearOpenError()
         setSubmitted((current) => ({ query: query.trim(), attempt: (current?.attempt ?? 0) + 1 }))
       }}>
         <TextField autoFocus fullWidth inputRef={queryInput} label="Title or Markdown" size="small"
           value={query} slotProps={{ htmlInput: { maxLength: 200, readOnly: openingArticle } }}
           onKeyDown={(event) => { if (event.key === 'ArrowDown') moveFocus(event) }}
-          onChange={(event) => { setQuery(event.target.value); setSubmitted(null) }} />
+          onChange={(event) => {
+            onClearOpenError()
+            setQuery(event.target.value)
+            setSubmitted(null)
+          }} />
         <Button type="submit" variant="contained" startIcon={<SearchOutlined />} disabled={!query.trim() || openingArticle}>Search</Button>
       </Stack>
       {openError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(openError)} Choose a result to try opening it again.</Alert>}
@@ -72,12 +78,29 @@ function SearchResults({ workspaceId, query, openingArticle, onOpen, resultList,
     searchArticles(workspaceId, query, cursor, signal), [workspaceId, query])
   const page = usePagedList<ArticleSearchHit, ArticleSearchPage>(fetchPage)
   const status = useRef<HTMLParagraphElement>(null)
+  const pageAction = useRef<HTMLButtonElement>(null)
+  const nextFocusIndex = useRef<number | null>(null)
   const excerptId = useId()
   const count = page.items.length
   let message = page.failure ? '' : 'No articles match this search.'
   if (count > 0) message = `${count} ${count === 1 ? 'result' : 'results'} loaded`
   if (page.loading) message = count > 0 ? 'Loading more results…' : 'Searching…'
   if (openingArticle) message = 'Opening article…'
+
+  useEffect(() => {
+    const index = nextFocusIndex.current
+    if (page.loading || index === null) return
+    nextFocusIndex.current = null
+    if (status.current?.ownerDocument.activeElement !== status.current) return
+    const target = resultList.current?.querySelectorAll('button')[index] ?? pageAction.current
+    target?.focus()
+  }, [count, page.loading, resultList])
+
+  const requestPage = (load: () => void, focusIndex: number) => {
+    nextFocusIndex.current = focusIndex
+    status.current?.focus({ preventScroll: true })
+    load()
+  }
 
   return <Box sx={{ mt: 2 }}>
     <Typography ref={status} role="status" tabIndex={-1} variant="body2" color="text.secondary">
@@ -99,10 +122,11 @@ function SearchResults({ workspaceId, query, openingArticle, onOpen, resultList,
     </List>}
     {page.failure ? <Alert severity="error" sx={{ mt: 1 }}>
       {errorMessage(page.failure)}
-      <Box><Button color="inherit" disabled={openingArticle} onClick={() => { status.current?.focus(); page.retry() }}>
+      <Box><Button ref={pageAction} color="inherit" disabled={openingArticle}
+        onClick={() => requestPage(page.retry, page.failure?.errors.cursor ? 0 : count)}>
         {page.failure.errors.cursor ? 'Refresh results' : 'Retry search'}
       </Button></Box>
-    </Alert> : page.hasMore && <Button disabled={page.loading || openingArticle}
-      onClick={() => { status.current?.focus(); page.loadMore() }}>Load more results</Button>}
+    </Alert> : page.hasMore && <Button ref={pageAction} disabled={page.loading || openingArticle}
+      onClick={() => requestPage(page.loadMore, count)}>Load more results</Button>}
   </Box>
 }

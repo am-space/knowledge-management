@@ -68,15 +68,17 @@ Open **Search articles** in the tree to find saved titles and Markdown anywhere 
 workspace, including collapsed branches. Type words into **Title or Markdown** and press **Enter**
 or select **Search**. Each result shows the matched revision and its excerpt as literal text.
 Change the query and submit again to start a new search. **Load more results** continues the same
-search. Failed pages can be retried, and a rejected continuation offers **Refresh results**.
+search and moves focus to the first newly loaded result. Failed pages can be retried, and a rejected
+continuation offers **Refresh results**.
 
 Use **Tab** to move between controls or **Down Arrow** from the query to the first result. The arrow
 keys move between results, and **Enter** opens the selected Article's current revision in the editor.
 If the Article was edited after the search, the editor opens the newer revision. A result becomes
 the tree selection when its branch is visible. **Escape** closes the dialog and restores focus to
 **Search articles**. Opening a result uses the same unsaved-draft confirmation as the tree. Declining
-it leaves the dialog and draft available. A failed open can be retried from the result, and closing
-the dialog cancels a pending open. Switching workspaces starts search with an empty query.
+it leaves the dialog and draft available. Choose the result again to retry a failed open. Editing or
+resubmitting the query clears that alert. Closing the dialog cancels a pending open. Switching
+workspaces starts search with an empty query.
 
 See the [workspace Article search contract](knowledge-contracts.md#workspace-article-search) for
 query matching and pagination rules.

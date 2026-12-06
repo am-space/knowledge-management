@@ -218,13 +218,16 @@ export default function App() {
   }
 
   const openArticle = (id: string) => void navigate({ kind: 'article', id })
+  const clearSearchOpenError = () => {
+    if (searchOpenError) setNavigationError(null)
+  }
   const closeSearch = () => {
     if (searchOpening) {
       navigation.current?.abort()
       navigation.current = null
       setOpening(null)
     }
-    if (searchOpenError) setNavigationError(null)
+    clearSearchOpenError()
     setSearchOpen(false)
     setFocusRequest({ target: 'search' })
   }
@@ -318,7 +321,7 @@ export default function App() {
       </Box>
     </Box>
     {scope && searchOpen && <ArticleSearchDialog key={scope.generation} workspaceId={scope.workspaceId}
-      openingArticle={searchOpening} openError={searchOpenError}
+      openingArticle={searchOpening} openError={searchOpenError} onClearOpenError={clearSearchOpenError}
       onOpen={(id) => void navigate({ kind: 'article', id, fromSearch: true })} onClose={closeSearch} />}
     <Box component="footer" role="status" sx={{ position: 'sticky', bottom: 0, px: 2, py: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
       <Typography variant="body2" color="text.secondary">

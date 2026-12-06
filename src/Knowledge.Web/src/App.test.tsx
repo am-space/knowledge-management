@@ -445,6 +445,7 @@ test('appends paged search results and lets the keyboard open the current revisi
   submitSearch('article')
   fireEvent.click(await searchDialog().findByRole('button', { name: 'Load more results' }))
   const second = await searchDialog().findByRole('button', { name: 'Second article, revision 1' })
+  expect(second).toHaveFocus()
   const query = searchDialog().getByRole('textbox', { name: 'Title or Markdown' })
   query.focus()
   fireEvent.keyDown(query, { key: 'ArrowDown' })
@@ -527,6 +528,33 @@ test('declining, failing, or canceling a search result open preserves the draft 
   expect(source()).toBeEnabled()
   expect(source()).toHaveValue('Exact unsaved draft  \n')
   expect(button('First article Revision 1')).toHaveAttribute('aria-current', 'true')
+})
+
+test('clears a failed result open when the search is resubmitted or the query changes', async () => {
+  mockServer((url) => {
+    if (url.pathname === `${articlePath(personal)}/search`) {
+      const items = url.searchParams.get('q') === 'article' ? [searchHit(sibling)] : []
+      return json({ items, nextCursor: null })
+    }
+    if (url.pathname === articlePath(personal, sibling)) return json({}, 404)
+  })
+  render(<App />)
+  await row('First article')
+  click('Search articles')
+  submitSearch('article')
+  fireEvent.click(await searchDialog().findByRole('button', { name: 'Second article, revision 1' }))
+  expect(await searchDialog().findByRole('alert')).toHaveTextContent('Article not found.')
+
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Search' }))
+  expect(searchDialog().queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.click(await searchDialog().findByRole('button', { name: 'Second article, revision 1' }))
+  expect(await searchDialog().findByRole('alert')).toHaveTextContent('Article not found.')
+
+  fireEvent.change(searchDialog().getByRole('textbox', { name: 'Title or Markdown' }), { target: { value: 'absent' } })
+  expect(searchDialog().queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Search' }))
+  expect(await searchDialog().findByText('No articles match this search.')).toBeVisible()
+  expect(searchDialog().queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('preserves exact Markdown and revision on failed and conflicting saves, and protects conflict reload', async () => {

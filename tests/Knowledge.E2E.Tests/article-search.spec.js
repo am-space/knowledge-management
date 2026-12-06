@@ -16,6 +16,13 @@ test('finds a nested Article by its Markdown and opens it with the keyboard', as
     data: { title: 'Deployment steps', contentMarkdown: markdown, parentId: parent.id },
   })
   expect(nested.status()).toBe(201)
+  // Title matches fill page one ahead of the nested Markdown match.
+  for (let index = 1; index <= 50; index += 1) {
+    const match = await page.request.post(articlesPath, {
+      data: { title: `Nightfall checklist reference ${index}`, contentMarkdown: '', parentId: parent.id },
+    })
+    expect(match.status()).toBe(201)
+  }
   const otherWorkspace = await page.request.post('/api/workspaces', { data: { name: 'Search elsewhere' } })
   expect(otherWorkspace.status()).toBe(201)
   const { id: otherId } = await otherWorkspace.json()
@@ -41,10 +48,18 @@ test('finds a nested Article by its Markdown and opens it with the keyboard', as
   await query.fill('nightfall checklist')
   await page.keyboard.press('Enter')
 
-  const hit = dialog.getByRole('button', { name: 'Deployment steps, revision 1' })
-  await expect(hit).toHaveAccessibleDescription(/\*\*nightfall checklist\*\*/)
-  await expect(dialog.getByRole('list', { name: 'Search results' }).getByRole('button')).toHaveCount(1)
+  const results = dialog.getByRole('list', { name: 'Search results' }).getByRole('button')
+  await expect(results).toHaveCount(50)
   await page.keyboard.press('ArrowDown')
+  await expect(results.first()).toBeFocused()
+  await results.last().focus()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Load more results' })).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  const hit = dialog.getByRole('button', { name: 'Deployment steps, revision 1' })
+  await expect(results).toHaveCount(51)
+  await expect(hit).toHaveAccessibleDescription(/\*\*nightfall checklist\*\*/)
   await expect(hit).toBeFocused()
   page.once('dialog', confirmation => confirmation.dismiss())
   await page.keyboard.press('Enter')
