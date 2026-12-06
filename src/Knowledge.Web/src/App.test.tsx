@@ -97,7 +97,11 @@ const switchTo = (workspace: Workspace) => fireEvent.change(activeWorkspace(), {
 const title = () => screen.getByRole('textbox', { name: /^Title/ })
 const source = () => screen.getByRole('textbox', { name: 'Markdown source' })
 const row = (name: string, version = 1) => screen.findByRole('button', { name: `${name} Revision ${version}` })
-const edit = (value: string) => fireEvent.change(source(), { target: { value } })
+const edit = (value: string) => {
+  const input = source()
+  act(() => input.focus())
+  fireEvent.input(input, { target: { value } })
+}
 const click = (name: string) => fireEvent.click(button(name))
 const searchDialog = () => within(screen.getByRole('dialog', { name: 'Search articles' }))
 
