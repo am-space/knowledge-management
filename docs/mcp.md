@@ -13,8 +13,7 @@ dotnet run --project src/Knowledge.Server --no-launch-profile --urls http://127.
 ```
 
 For GitHub Copilot CLI on the same machine, add this entry to `~/.copilot/mcp-config.json` or to
-the repository root `.mcp.json`. Run `copilot mcp get local-knowledge` to see the three Article
-tools. [GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+the repository root `.mcp.json`.
 
 ```json
 {
@@ -27,6 +26,10 @@ tools. [GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot
   }
 }
 ```
+
+Start an interactive session with `copilot` and run `/mcp get local-knowledge` in that session to
+check the connection status and see the tools the server provides.
+[GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers#managing-mcp-servers)
 
 Use the `/mcp` URL directly in other native Streamable HTTP clients.
 
