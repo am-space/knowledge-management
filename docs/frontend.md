@@ -62,6 +62,9 @@ continuations until the Article is visible. If that read fails, the editor still
 revision and the affected branch offers a retry. Article updates change displayed titles and
 revision indicators in place.
 
+The [workspace Article search contract](knowledge-contracts.md#workspace-article-search) defines
+the results, excerpts, and exact revision links for the planned search dialog.
+
 ### Drafts and navigation
 
 The source editor keeps Markdown as a multiline string and previews it with `react-markdown`.

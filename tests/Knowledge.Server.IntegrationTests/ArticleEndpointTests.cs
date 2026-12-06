@@ -19,7 +19,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Knowledge.Server.IntegrationTests;
 
-public sealed class ArticleEndpointTests
+public sealed partial class ArticleEndpointTests
 {
     [Theory]
     [InlineData(PersistenceProvider.Sqlite)]
@@ -214,7 +214,9 @@ public sealed class ArticleEndpointTests
         foreach (var response in new[]
         {
             await client.GetAsync($"{path}?cursor=x&cursor=y"),
+            await client.GetAsync($"{path}/search?q=denied"),
             await client.GetAsync(articlePath),
+            await client.GetAsync($"{articlePath}/revisions/{Guid.NewGuid():D}"),
             await client.PostAsJsonAsync(path, new { title = "Denied", contentMarkdown = "" }),
             await client.PutAsJsonAsync(articlePath, new { expectedRevisionVersion = 1, title = "Denied", contentMarkdown = "" }),
         })

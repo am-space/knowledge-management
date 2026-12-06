@@ -24,6 +24,7 @@ material.
 - [`ADR-0004`](adr/0004-explicit-revision-version-and-trusted-workspace-context.md) — explicit revision version and trusted workspace context
 - [`ADR-0005`](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) — authorized workspace routes and initial hierarchy provenance
 - [`ADR-0006`](adr/0006-local-mcp-streamable-http.md) — loopback MCP and host-selected workspace scope
+- [`ADR-0007`](adr/0007-transactional-current-article-search.md) — transactional search of current Article revisions
 
 Start new decisions from [`adr/template.md`](adr/template.md).
 

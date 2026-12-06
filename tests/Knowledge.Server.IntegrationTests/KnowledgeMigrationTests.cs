@@ -2,6 +2,7 @@ using System.Data.Common;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Knowledge.Domain;
 using Knowledge.Server.Knowledge.Features;
+using Knowledge.Server.Search.Features;
 using Knowledge.Server.Workspaces.Domain;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Infrastructure;
@@ -181,6 +182,27 @@ public sealed class KnowledgeMigrationTests
                 revision.ContentMarkdown, revision.CreatedAt, revision.CreatedBy))
             .ToListAsync();
         Assert.Equal([initial.CurrentRevision, beforeUpgrade.CurrentRevision], history);
+
+        var search = new ArticleSearchService(context);
+        var hit = Assert.Single((await search.SearchAsync(scope, "more markdown")).Page!.Items);
+        Assert.Equal(node.Id, hit.Id);
+        Assert.Equal(beforeUpgrade.CurrentRevision.Id, hit.RevisionId);
+        Assert.Contains("More Markdown", hit.Excerpt, StringComparison.Ordinal);
+        Assert.Empty((await search.SearchAsync(scope, "exact markdown")).Page!.Items);
+
+        await using (var transaction = await context.Database.BeginTransactionAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = {initial.CurrentRevision.Id}
+                WHERE "WorkspaceId" = {workspace.Id} AND "Id" = {node.Id}
+                """);
+            var previousHit = Assert.Single((await search.SearchAsync(scope, "exact markdown")).Page!.Items);
+            Assert.Equal(initial.CurrentRevision.Id, previousHit.RevisionId);
+            Assert.Empty((await search.SearchAsync(scope, "more markdown")).Page!.Items);
+            await transaction.RollbackAsync();
+        }
+        Assert.Equal(hit, Assert.Single((await search.SearchAsync(scope, "more markdown")).Page!.Items));
+        Assert.Empty((await search.SearchAsync(scope, "exact markdown")).Page!.Items);
 
         context.Entry(storedNode.CurrentRevision!).Property(revision => revision.Title).CurrentValue =
             "Mutated";

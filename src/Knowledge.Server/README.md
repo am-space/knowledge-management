@@ -10,6 +10,7 @@ dotnet run --project src/Knowledge.Server --urls http://localhost:5080
 
 `Knowledge/` implements Article domain behavior, application services, HTTP presentation, and
 the opt-in [local MCP endpoint](../../docs/mcp.md).
+`Search/` implements workspace-scoped Article search over current titles and Markdown.
 `Workspaces/` implements local identity, workspace bootstrap, and owner-authorized workspace operations. Shared persistence and generated
 provider migrations live under `Infrastructure/Persistence/`. Remaining module and infrastructure
 README directories describe planned boundaries, not executable capabilities.

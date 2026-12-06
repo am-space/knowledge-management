@@ -358,6 +358,67 @@ outside the authorized workspace.
 Workspace operations use the title `A trusted actor is required.` when the trusted actor is missing.
 Existing legacy Article routes retain their current title and response contract.
 
+## Workspace Article search
+
+`GET /api/workspaces/{workspaceId}/articles/search?q=release+notes` searches the committed current
+titles and Markdown bodies of active Articles anywhere in the authorized workspace. Each Article
+must match all query terms across those two fields. Words and numbers are matched case-insensitively
+using the database tokenizer. Combining marks stay attached to their word. Punctuation and
+whitespace in the query separate terms. The providers can differ in how they recognize tokens in
+stored text and how they select excerpt boundaries.
+Quotes, operators, and wildcards have no search syntax. An Article's own status determines its
+eligibility. Archive and restore operations will define any additional hierarchy behavior.
+
+| Parameter | Rules |
+| --- | --- |
+| `q` | Required once, at most 200 UTF-16 code units, with at least one letter or number. |
+| `pageSize` | Optional integer from 1 through 100, default 50. |
+| `cursor` | Optional continuation from the previous page. Pass the same query and page size. |
+
+Search ranks a title containing every term first and orders equal ranks by the canonical Article ID
+in ascending ordinal order. Cursors bind the operation, actor, workspace, parsed terms, and page size.
+Each page reauthorizes the workspace. Pages reflect live state and edits can change membership and
+rank between requests. Refresh from the first page to see current results.
+
+A successful page contains up to `pageSize` items. `nextCursor` is null on the last page, including
+an empty match set. The response has this shape.
+
+```json
+{
+  "items": [
+    {
+      "id": "8a73e7fc-58e8-463b-9f3d-d2d641380adb",
+      "workspaceId": "616fa41a-20c4-4677-9af0-77f6d2e685ca",
+      "title": "Deployment",
+      "revisionId": "c28bcfb5-0b81-4f69-9f88-206af7851184",
+      "revisionVersion": 1,
+      "excerpt": "See the release notes for migration steps."
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+The excerpt is title text for a full title match or a short fragment of the matching Markdown body,
+up to 320 characters. Render it as text. It can contain source Markdown or HTML characters. The
+title, excerpt, and revision identity come from the same commit.
+
+Use `GET /api/workspaces/{workspaceId}/articles/{id}/revisions/{revisionId}` to read the exact match
+after a subsequent edit. A successful response uses the same revision object as `currentRevision`,
+with `id`, `version`, `title`, `contentMarkdown`, `createdAt`, and `createdBy`. A missing revision
+or one outside the active Article and authorized workspace returns `404` with
+`urn:knowledge:problem:revision-not-found`. An invalid revision UUID returns `400` with
+`errors.revisionId`.
+
+Both routes use the scoped workspace authorization rules above. Invalid or repeated search
+parameters return the standard `400` Problem Details response with entries in `errors.q`,
+`errors.pageSize`, or `errors.cursor`.
+
+The web search surface uses this HTTP page and its continuation. When the `search_knowledge` MCP
+adapter is added, its arguments are `q`, optional `pageSize`, and optional `cursor`. Its structured
+success page uses the same fields. The MCP host supplies the authorized workspace, and validation
+uses the local MCP error envelope.
+
 Responses expose only the documented workspace, scoped Article, summary, page, and error fields.
 Validation messages describe the rule without echoing names, content, or cursors. Extend the shipped
 diagnostic allowlist to the new paths: no request bodies, workspace names, Markdown, raw provider

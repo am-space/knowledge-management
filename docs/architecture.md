@@ -7,6 +7,7 @@ It exposes Article and personal workspace application services through HTTP. The
 scoped Article routes that authorize each workspace request and support root and direct-child
 navigation. During development, Vite serves the client and proxies HTTP requests. Native clients
 can create, read, and edit Articles through the opt-in [local MCP endpoint](mcp.md).
+The scoped HTTP search route queries current Article titles and Markdown on both providers.
 
 ```mermaid
 flowchart TD
@@ -15,14 +16,17 @@ flowchart TD
     Mcp --> WorkspaceService
     Mcp --> ArticleService
     Http --> ArticleService["ArticleService"]
+    Http --> ArticleSearchService["ArticleSearchService"]
     Http --> WorkspaceService["WorkspaceService"]
     Context["Trusted local actor and default workspace"] --> WorkspaceService
     Context --> ArticleService
     WorkspaceService -->|"Authorized workspace"| ArticleService
+    WorkspaceService -->|"Authorized workspace"| ArticleSearchService
     WorkspaceService --> Domain["Workspace ownership"]
     ArticleService --> RevisionDomain["Nodes and immutable revisions"]
     WorkspaceService --> Persistence["EF Core persistence"]
     ArticleService --> Persistence
+    ArticleSearchService --> Persistence
     Persistence --> SQLite["SQLite local profile"]
     Persistence --> PostgreSQL["PostgreSQL provider"]
 ```

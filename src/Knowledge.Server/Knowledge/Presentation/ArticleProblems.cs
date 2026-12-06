@@ -26,6 +26,12 @@ internal static class ArticleProblems
         statusCode: StatusCodes.Status404NotFound,
         extensions: Extensions(context));
 
+    public static IResult RevisionNotFound(HttpContext context) => Results.Problem(
+        type: "urn:knowledge:problem:revision-not-found",
+        title: "Article revision not found.",
+        statusCode: StatusCodes.Status404NotFound,
+        extensions: Extensions(context));
+
     public static IResult RevisionConflict(HttpContext context, int currentRevisionVersion) =>
         Results.Problem(
             type: "urn:knowledge:problem:revision-conflict",
