@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Knowledge.Server.Common;
@@ -65,11 +66,14 @@ public sealed class ArticleSearchService(KnowledgeDbContext dbContext)
 
     private static string[] GetTerms(string query)
     {
-        // Only literal words and numbers reach the provider query builders.
+        // Keep combining marks with their word and treat other punctuation as separators.
         var words = new StringBuilder(query.Length);
         foreach (var rune in query.EnumerateRunes())
         {
-            words.Append(Rune.IsLetterOrDigit(rune) ? rune.ToString() : " ");
+            var combiningMark = Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
+                or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+            var continuesWord = combiningMark && words.Length > 0 && words[^1] != ' ';
+            words.Append(Rune.IsLetterOrDigit(rune) || continuesWord ? rune.ToString() : " ");
         }
 
         return words.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries);

@@ -363,8 +363,9 @@ Existing legacy Article routes retain their current title and response contract.
 `GET /api/workspaces/{workspaceId}/articles/search?q=release+notes` searches the committed current
 titles and Markdown bodies of active Articles anywhere in the authorized workspace. Each Article
 must match all query terms across those two fields. Words and numbers are matched case-insensitively
-using the database tokenizer. Punctuation and whitespace in the query separate terms. The providers
-can differ in how they recognize tokens in stored text and how they select excerpt boundaries.
+using the database tokenizer. Combining marks stay attached to their word. Punctuation and
+whitespace in the query separate terms. The providers can differ in how they recognize tokens in
+stored text and how they select excerpt boundaries.
 Quotes, operators, and wildcards have no search syntax. An Article's own status determines its
 eligibility. Archive and restore operations will define any additional hierarchy behavior.
 

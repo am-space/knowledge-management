@@ -5,6 +5,8 @@ namespace Knowledge.Server.Infrastructure.Persistence;
 
 internal static class ArticleSearchIndex
 {
+    private const int MaximumExcerptLength = 320;
+
     public static Task<List<Match>> ReadAsync(
         KnowledgeDbContext dbContext,
         Guid workspaceId,
@@ -26,9 +28,9 @@ internal static class ArticleSearchIndex
                     WHERE "ArticleSearch" MATCH {{scope + "Title : (" + keywords + ")"}}
                 )
                 SELECT n."Id", n."WorkspaceId", r."Title", r."Id" AS "RevisionId", r."Version" AS "RevisionVersion",
-                       CASE WHEN title_matches.rowid IS NOT NULL THEN r."Title"
-                            ELSE substr(snippet("ArticleSearch", 4, '', '', '…', 24), 1, 320)
-                       END AS "Excerpt",
+                       substr(CASE WHEN title_matches.rowid IS NOT NULL THEN r."Title"
+                                   ELSE snippet("ArticleSearch", 4, '', '', '…', 24)
+                              END, 1, {{MaximumExcerptLength}}) AS "Excerpt",
                        CASE WHEN title_matches.rowid IS NULL THEN 1 ELSE 0 END AS "Rank"
                 FROM "ArticleSearch"
                 JOIN "KnowledgeNodes" AS n ON n."Id" = "ArticleSearch"."NodeId"
@@ -73,10 +75,10 @@ internal static class ArticleSearchIndex
                 LIMIT {{take}}
             )
             SELECT page."Id", page."WorkspaceId", r."Title", r."Id" AS "RevisionId", r."Version" AS "RevisionVersion",
-                   CASE WHEN page."Rank" = 0 THEN r."Title"
-                        ELSE left(ts_headline('pg_catalog.simple', r."ContentMarkdown", query,
-                            'StartSel="", StopSel="", MaxWords=24, MinWords=8, MaxFragments=1'), 320)
-                   END AS "Excerpt",
+                   left(CASE WHEN page."Rank" = 0 THEN r."Title"
+                             ELSE ts_headline('pg_catalog.simple', r."ContentMarkdown", query,
+                                 'StartSel="", StopSel="", MaxWords=24, MinWords=8, MaxFragments=1')
+                        END, {{MaximumExcerptLength}}) AS "Excerpt",
                    page."Rank"
             FROM page
             JOIN "KnowledgeRevisions" AS r ON r."WorkspaceId" = page."WorkspaceId" AND r."NodeId" = page."Id"

@@ -120,6 +120,43 @@ public sealed partial class ArticleEndpointTests
             HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
     }
 
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task Search_FindsAWordWithCombiningMarksCopiedFromMarkdown(PersistenceProvider provider)
+    {
+        await using var factory = new ArticleApiFactory(provider: provider);
+        using var client = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+        var path = $"/api/workspaces/{LocalWorkspaceContext.PersonalWorkspaceId:D}/articles";
+        const string copiedWord = "re\u0301sume\u0301";
+        var article = await SaveSearchArticleAsync(client, path, "Application", $"Attach your **{copiedWord}**.");
+
+        var hit = Assert.Single(await SearchItemsAsync(client, path, copiedWord));
+        Assert.Equal(Id(article), Id(hit));
+        Assert.Equal(Id(article.GetProperty("currentRevision")), hit.GetProperty("revisionId").GetGuid());
+    }
+
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task Search_BoundsTitleExcerptAndPreservesFullTitle(PersistenceProvider provider)
+    {
+        await using var factory = new ArticleApiFactory(provider: provider);
+        using var client = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+        var path = $"/api/workspaces/{LocalWorkspaceContext.PersonalWorkspaceId:D}/articles";
+        var title = "Cobalt " + new string('x', 393);
+        var article = await SaveSearchArticleAsync(client, path, title, "");
+
+        var hit = Assert.Single(await SearchItemsAsync(client, path, "cobalt"));
+        Assert.Equal(Id(article), Id(hit));
+        Assert.Equal(title, hit.GetProperty("title").GetString());
+        Assert.Equal(title[..320], hit.GetProperty("excerpt").GetString());
+    }
+
     [Fact]
     [Trait("Category", "PostgreSql")]
     public async Task Search_PostgreSqlKeepsDocumentsThatExceedNativeVectorSizeSearchable()
@@ -153,6 +190,7 @@ public sealed partial class ArticleEndpointTests
             ("", "q"),
             ("?q=", "q"),
             ("?q=***", "q"),
+            ($"?q={Uri.EscapeDataString("\u0301")}", "q"),
             ($"?q={new string('a', 201)}", "q"),
             ("?q=first&q=second", "q"),
             ("?q=first&pageSize=101", "pageSize"),
