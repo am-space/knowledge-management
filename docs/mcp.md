@@ -12,8 +12,9 @@ LocalMcp__Enabled=true \
 dotnet run --project src/Knowledge.Server --no-launch-profile --urls http://127.0.0.1:5080
 ```
 
-In the Copilot client on the same machine, add this entry to your user `mcp-config.json` or to the
-workspace root `.mcp.json`. Open the client's tool list to discover all three Article tools.
+For GitHub Copilot CLI on the same machine, add this entry to `~/.copilot/mcp-config.json` or to
+the repository root `.mcp.json`. Run `copilot mcp get local-knowledge` to see the three Article
+tools. [GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 
 ```json
 {
@@ -27,8 +28,7 @@ workspace root `.mcp.json`. Open the client's tool list to discover all three Ar
 }
 ```
 
-Use the `/mcp` URL directly in other native Streamable HTTP clients. The example uses the standard
-Copilot HTTP server configuration. [Copilot MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+Use the `/mcp` URL directly in other native Streamable HTTP clients.
 
 Start the web client in a second terminal to see the same Articles.
 
@@ -62,7 +62,8 @@ local owner, so run it on a trusted machine and connect directly to the loopback
 
 ## Tool schemas
 
-`tools/list` publishes each tool's JSON Schema for input and successful output.
+`tools/list` publishes each tool's JSON Schema for input and successful output. Each input schema
+rejects undeclared arguments.
 
 | Tool | Required arguments | Optional arguments |
 | --- | --- | --- |

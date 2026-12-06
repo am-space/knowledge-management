@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Knowledge.Server.Infrastructure.Persistence;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
@@ -63,6 +65,14 @@ internal static class LocalMcpEndpoint
 
     public static void MapLocalMcp(this IEndpointRouteBuilder endpoints)
     {
+        // Publish the same argument restrictions enforced by the call filter.
+        foreach (var tool in endpoints.ServiceProvider.GetServices<McpServerTool>())
+        {
+            var schema = JsonObject.Create(tool.ProtocolTool.InputSchema)!;
+            schema["additionalProperties"] = false;
+            tool.ProtocolTool.InputSchema = JsonSerializer.SerializeToElement(schema);
+        }
+
         endpoints.MapMcp("/mcp").Add(endpoint =>
         {
             var handleMcpRequest = endpoint.RequestDelegate!;

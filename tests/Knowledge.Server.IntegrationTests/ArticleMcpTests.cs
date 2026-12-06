@@ -236,6 +236,7 @@ public sealed class ArticleMcpTests
     private static void AssertSchema(McpClientTool tool, string[] properties, string[] required)
     {
         var schema = tool.JsonSchema;
+        Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
         Assert.Equal(properties, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal(required, schema.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
         Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "type", "workspaceId"],
