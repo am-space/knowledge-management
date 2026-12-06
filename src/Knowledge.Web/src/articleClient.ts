@@ -33,6 +33,17 @@ export interface ArticleSummary {
 
 export type ArticlePage = Page<ArticleSummary>
 
+export interface ArticleSearchHit {
+  id: string
+  workspaceId: string
+  title: string
+  revisionId: string
+  revisionVersion: number
+  excerpt: string
+}
+
+export type ArticleSearchPage = Page<ArticleSearchHit>
+
 function articlesPath(workspaceId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/articles`
 }
@@ -42,6 +53,12 @@ export function listArticles(workspaceId: string, parentId: string | null, curso
   if (parentId !== null) query.set('parentId', parentId)
   if (cursor !== null) query.set('cursor', cursor)
   return send<ArticlePage>(articlesPath(workspaceId) + (query.size ? `?${query}` : ''), { signal })
+}
+
+export function searchArticles(workspaceId: string, q: string, cursor: string | null, signal: AbortSignal) {
+  const query = new URLSearchParams({ q })
+  if (cursor !== null) query.set('cursor', cursor)
+  return send<ArticleSearchPage>(`${articlesPath(workspaceId)}/search?${query}`, { signal })
 }
 
 export function createArticle(workspaceId: string, parentId: string | null, title: string, contentMarkdown: string, signal: AbortSignal) {

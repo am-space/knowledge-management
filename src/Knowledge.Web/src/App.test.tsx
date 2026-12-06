@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
-import type { Article, ArticleSummary } from './articleClient'
+import type { Article, ArticleSearchHit, ArticleSummary } from './articleClient'
 import type { Workspace } from './workspaceClient'
 
 const createdAt = '2026-08-31T17:00:00Z'
@@ -41,6 +41,13 @@ function json(body: unknown, status = 200) {
 
 function list(items: ArticleSummary[], nextCursor: string | null = null) {
   return json({ items, nextCursor })
+}
+
+function searchHit(article: Article, excerpt = article.currentRevision.contentMarkdown): ArticleSearchHit {
+  return {
+    id: article.id, workspaceId: article.workspaceId, title: article.currentRevision.title, excerpt,
+    revisionId: article.currentRevision.id, revisionVersion: article.currentRevision.version,
+  }
 }
 
 function workspaces(items = [research, personal], nextCursor: string | null = null) {
@@ -92,6 +99,12 @@ const source = () => screen.getByRole('textbox', { name: 'Markdown source' })
 const row = (name: string, version = 1) => screen.findByRole('button', { name: `${name} Revision ${version}` })
 const edit = (value: string) => fireEvent.change(source(), { target: { value } })
 const click = (name: string) => fireEvent.click(button(name))
+const searchDialog = () => within(screen.getByRole('dialog', { name: 'Search articles' }))
+
+function submitSearch(query: string) {
+  fireEvent.change(searchDialog().getByRole('textbox', { name: 'Title or Markdown' }), { target: { value: query } })
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Search' }))
+}
 
 async function openFirst() {
   fireEvent.click(await row('First article'))
@@ -376,6 +389,144 @@ test('the last Article or workspace navigation wins even if a newer request fini
   expect(activeWorkspace()).toHaveValue(personal.id)
   expect(title()).toHaveValue('New local draft')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('shows literal search excerpts, retains a failed page, and can restart a rejected continuation', async () => {
+  const first = deferredResponse()
+  const continuations = [json({ title: 'Search unavailable' }, 503), json({ errors: { cursor: ['Invalid cursor.'] } }, 400)]
+  const requests: (string | null)[] = []
+  const query = 'release + notes'
+  const excerpt = 'Read **release notes** <b>here</b>.'
+  mockServer((url) => {
+    if (url.pathname !== `${articlePath(personal)}/search`) return
+    if (url.searchParams.get('q') !== query) return json({ items: [], nextCursor: null })
+    const cursor = url.searchParams.get('cursor')
+    requests.push(cursor)
+    if (cursor) return continuations.shift()
+    return requests.length === 1 ? first.promise : json({ items: [searchHit(child)], nextCursor: 'fresh' })
+  })
+  render(<App />)
+  await row('First article')
+  button('Search articles').focus()
+  click('Search articles')
+  expect(searchDialog().getByRole('textbox', { name: 'Title or Markdown' })).toHaveFocus()
+  submitSearch(query)
+  expect(searchDialog().getByRole('status')).toHaveTextContent('Searching…')
+  await act(async () => first.resolve(json({ items: [searchHit(root, excerpt)], nextCursor: 'continuation+1' })))
+  const result = await searchDialog().findByRole('button', { name: 'First article, revision 1' })
+  expect(result).toHaveAccessibleDescription(excerpt)
+  expect(within(result).getByText(excerpt)).toBeInTheDocument()
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Load more results' }))
+  expect(await searchDialog().findByRole('alert')).toHaveTextContent('Search unavailable')
+  expect(result).toBeInTheDocument()
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Retry search' }))
+  expect(await searchDialog().findByRole('alert')).toHaveTextContent('Invalid cursor.')
+  expect(result).toBeInTheDocument()
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Refresh results' }))
+  expect(await searchDialog().findByRole('button', { name: 'Nested article, revision 1' })).toBeVisible()
+  expect(result).not.toBeInTheDocument()
+  expect(requests).toEqual([null, 'continuation+1', 'continuation+1', null])
+  submitSearch('missing')
+  expect(await searchDialog().findByText('No articles match this search.')).toBeVisible()
+})
+
+test('appends paged search results and lets the keyboard open the current revision', async () => {
+  const updated = { ...sibling, currentRevision: { ...sibling.currentRevision, version: 2, contentMarkdown: 'Newer Markdown.' } }
+  mockServer((url) => {
+    if (url.pathname === articlePath(personal, sibling)) return json(updated)
+    if (url.pathname === `${articlePath(personal)}/search`) {
+      return url.searchParams.has('cursor') ? json({ items: [searchHit(sibling)], nextCursor: null })
+        : json({ items: [searchHit(root)], nextCursor: 'more' })
+    }
+  })
+  render(<App />)
+  await row('First article')
+  click('Search articles')
+  submitSearch('article')
+  fireEvent.click(await searchDialog().findByRole('button', { name: 'Load more results' }))
+  const second = await searchDialog().findByRole('button', { name: 'Second article, revision 1' })
+  const query = searchDialog().getByRole('textbox', { name: 'Title or Markdown' })
+  query.focus()
+  fireEvent.keyDown(query, { key: 'ArrowDown' })
+  const first = searchDialog().getByRole('button', { name: 'First article, revision 1' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  expect(second).toHaveFocus()
+  fireEvent.click(second)
+  await waitFor(() => expect(source()).toHaveValue('Newer Markdown.'))
+  expect(await row('Second article', 2)).toHaveAttribute('aria-current', 'true')
+  expect(title()).toHaveFocus()
+})
+
+test('ignores late responses after the query changes and after switching workspaces', async () => {
+  const obsoleteQuery = deferredResponse()
+  const obsoleteWorkspace = deferredResponse()
+  const obsoleteSignals: AbortSignal[] = []
+  mockServer((url, init) => {
+    if (!url.pathname.endsWith('/articles/search')) return
+    if (url.searchParams.get('q') === 'old') {
+      obsoleteSignals.push(init!.signal!)
+      return obsoleteQuery.promise
+    }
+    if (url.searchParams.get('q') === 'pending') {
+      obsoleteSignals.push(init!.signal!)
+      return obsoleteWorkspace.promise
+    }
+    const active = url.pathname === `${articlePath(research)}/search` ? otherRoot : root
+    return json({ items: [searchHit(active)], nextCursor: null })
+  })
+  render(<App />)
+  await row('First article')
+  click('Search articles')
+  submitSearch('old')
+  submitSearch('new')
+  await searchDialog().findByRole('button', { name: 'First article, revision 1' })
+  await act(async () => obsoleteQuery.resolve(json({ items: [searchHit(sibling)], nextCursor: null })))
+  expect(searchDialog().queryByText('Second article')).not.toBeInTheDocument()
+  submitSearch('pending')
+  fireEvent.keyDown(searchDialog().getByRole('textbox', { name: 'Title or Markdown' }), { key: 'Escape' })
+  expect(button('Search articles')).toHaveFocus()
+  switchTo(research)
+  await row('Research article')
+  click('Search articles')
+  expect(searchDialog().getByRole('textbox')).toHaveValue('')
+  submitSearch('new')
+  await searchDialog().findByRole('button', { name: 'Research article, revision 1' })
+  await act(async () => obsoleteWorkspace.resolve(json({ title: 'Obsolete error' }, 500)))
+  expect(searchDialog().queryByRole('alert')).not.toBeInTheDocument()
+  expect(obsoleteSignals.map((signal) => signal.aborted)).toEqual([true, true])
+})
+
+test('declining, failing, or canceling a search result open preserves the draft and selection', async () => {
+  const canceledOpen = deferredResponse()
+  const openSignals: AbortSignal[] = []
+  mockServer((url, init) => {
+    if (url.pathname === `${articlePath(personal)}/search`) return json({ items: [searchHit(sibling)], nextCursor: null })
+    if (url.pathname === articlePath(personal, sibling)) {
+      openSignals.push(init!.signal!)
+      return openSignals.length === 1 ? json({ title: 'Read failed' }, 503) : canceledOpen.promise
+    }
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  render(<App />)
+  await openFirst()
+  edit('Exact unsaved draft  \n')
+  click('Search articles')
+  submitSearch('article')
+  const hit = await searchDialog().findByRole('button', { name: 'Second article, revision 1' })
+  fireEvent.click(hit)
+  expect(openSignals).toHaveLength(0)
+  fireEvent.click(hit)
+  expect(await searchDialog().findByRole('alert')).toHaveTextContent('Read failed')
+  fireEvent.click(hit)
+  expect(hit).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(searchDialog().getByRole('button', { name: 'Close' }))
+  await act(async () => canceledOpen.resolve(json(sibling)))
+  expect(openSignals[1].aborted).toBe(true)
+  expect(confirm).toHaveBeenCalledTimes(3)
+  expect(source()).toBeEnabled()
+  expect(source()).toHaveValue('Exact unsaved draft  \n')
+  expect(button('First article Revision 1')).toHaveAttribute('aria-current', 'true')
 })
 
 test('preserves exact Markdown and revision on failed and conflicting saves, and protects conflict reload', async () => {
