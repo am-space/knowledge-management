@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Knowledge.Server.Common;
 using Knowledge.Server.Knowledge.Features;
+using Knowledge.Server.Search.Features;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Presentation;
 using Microsoft.AspNetCore.Http.Features;
@@ -16,7 +17,9 @@ internal static class ScopedArticleEndpoints
         articles.AddEndpointFilter(AuthorizeWorkspaceAsync);
         articles.MapGet("/", ListAsync);
         articles.MapPost("/", CreateAsync);
+        articles.MapGet("/search", SearchAsync);
         articles.MapGet("/{id}", GetAsync);
+        articles.MapGet("/{id}/revisions/{revisionId}", GetRevisionAsync);
         articles.MapPut("/{id}", UpdateAsync);
     }
 
@@ -103,6 +106,49 @@ internal static class ScopedArticleEndpoints
             ArticleResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
             _ => throw ArticleEndpoints.UnexpectedStatus(result.Status),
         };
+    }
+
+    private static async Task<IResult> SearchAsync(
+        ArticleSearchService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        var query = context.Request.Query;
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var terms = query["q"];
+        if (terms.Count > 1)
+        {
+            errors["q"] = ["Search query must be supplied once."];
+        }
+
+        var pageSize = KeysetPagination.DefaultPageSize;
+        if (query.TryGetValue("pageSize", out var requestedSize) &&
+            (requestedSize.Count != 1 ||
+             !int.TryParse(requestedSize[0], NumberStyles.None, CultureInfo.InvariantCulture, out pageSize)))
+        {
+            errors["pageSize"] = ["Page size must be an integer between 1 and 100."];
+        }
+
+        var cursor = query["cursor"];
+        if (cursor.Count > 1)
+        {
+            errors["cursor"] = ["Cursor must be supplied once."];
+        }
+
+        if (errors.Count != 0)
+        {
+            return ArticleProblems.Validation(context, errors);
+        }
+
+        var result = await service.SearchAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
+            terms.Count == 1 ? terms[0] : null,
+            pageSize,
+            cursor.Count == 1 ? cursor[0] : null,
+            cancellationToken);
+        return result.Errors is null
+            ? Results.Ok(result.Page)
+            : ArticleProblems.Validation(context, result.Errors);
     }
 
     private static async Task<IResult> CreateAsync(
@@ -197,6 +243,28 @@ internal static class ScopedArticleEndpoints
                 context, result.CurrentRevisionVersion!.Value),
             _ => throw ArticleEndpoints.UnexpectedStatus(result.Status),
         };
+    }
+
+    private static async Task<IResult> GetRevisionAsync(
+        string id,
+        string revisionId,
+        ArticleService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        if (!ArticleEndpoints.TryParseCanonicalId(revisionId, out var revision))
+        {
+            return InvalidId(context, "revisionId", "Revision");
+        }
+
+        var result = await service.GetRevisionAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(), articleId, revision, cancellationToken);
+        return result is null ? ArticleProblems.RevisionNotFound(context) : Results.Ok(ArticleRevisionResponse.From(result));
     }
 
     private static IResult InvalidId(HttpContext context, string field, string name) =>

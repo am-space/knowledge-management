@@ -136,7 +136,7 @@ or cross-workspace results.
 | Tenant isolation | Application checks; possible future RLS | Application checks in a single-process profile |
 | Migrations | `PostgreSqlKnowledgeDbContext` history | `SqliteKnowledgeDbContext` history |
 
-Ancestor and recursive traversal, relations, keyword search, and vector search remain planned.
+Ancestor and recursive traversal, relations, and vector search remain planned.
 Migration tests upgrade both providers from the Milestone 1 schema. They verify that the original
 owner can select the same workspace and discover the same Article as a root, with the original
 revision history, exact Markdown, and current pointer. They also reject model drift and exercise
@@ -145,3 +145,23 @@ predicates for read authorization. See [testing](testing.md#executable-evidence)
 
 Database constraints and indexes must reinforce domain invariants on both providers. PostgreSQL must
 not be reduced to SQLite's lowest common denominator.
+
+## Article search projections
+
+The provider migrations populate `ArticleSearch` from existing current Article revisions. SQLite
+uses FTS5 with the Unicode tokenizer and indexed workspace and node IDs. PostgreSQL stores a
+`tsvector` built with the simple dictionary and uses a GIN index. If a body exceeds PostgreSQL's
+vector size limit, PostgreSQL indexes its set of lexemes alongside the title vector. SQLite updates
+search documents through node triggers, and PostgreSQL uses a node trigger and cascading deletion.
+A current pointer change and the corresponding index update share one database transaction. Search
+filters archived Articles by live node status.
+
+Search queries require an explicit workspace predicate and join the projection to the live node and
+its exact current revision. Old revisions remain readable under the
+[revision contract](knowledge-contracts.md#workspace-article-search). These derived database objects
+are installed by the provider migrations. A SQLite migration that rebuilds `KnowledgeNodes` must
+recreate its search triggers as part of the migration.
+
+See [ADR-0007](adr/0007-transactional-current-article-search.md) and the
+[SQLite FTS5](https://www.sqlite.org/fts5.html) and
+[PostgreSQL full-text search](https://www.postgresql.org/docs/18/textsearch-tables.html) references.

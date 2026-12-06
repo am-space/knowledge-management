@@ -1,4 +1,5 @@
 using Knowledge.Server.Knowledge.Features;
+using Knowledge.Server.Search.Features;
 using Knowledge.Server.Workspaces.Features;
 using Knowledge.Server.Workspaces.Infrastructure;
 using Microsoft.Data.Sqlite;
@@ -41,6 +42,7 @@ public static class PersistenceServiceCollectionExtensions
                 : serviceProvider.GetRequiredService<PostgreSqlKnowledgeDbContext>();
         });
         services.AddScoped<ArticleService>();
+        services.AddScoped<ArticleSearchService>();
         services.AddScoped<WorkspaceService>();
         services.AddSingleton(TimeProvider.System);
 

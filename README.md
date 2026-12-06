@@ -12,6 +12,8 @@ Articles at the root or under an existing Article. Saves create immutable revisi
 conflict detection. SQLite and PostgreSQL integration tests verify persistence, isolation, and
 upgrades. A local agent can connect through [MCP](docs/mcp.md) to create, read, and edit Articles in
 the same SQLite installation.
+The [workspace HTTP API](docs/knowledge-contracts.md#workspace-article-search) searches current
+Article titles and Markdown and can open the exact matching revision.
 
 ## Prerequisites and setup
 

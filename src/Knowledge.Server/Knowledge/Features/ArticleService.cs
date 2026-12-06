@@ -164,6 +164,23 @@ public sealed class ArticleService(
             : new ArticleResult(ArticleResultStatus.Found, article);
     }
 
+    public Task<ArticleRevision?> GetRevisionAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid nodeId,
+        Guid revisionId,
+        CancellationToken cancellationToken = default)
+    {
+        var articles = Articles(workspace);
+        return dbContext.KnowledgeRevisions.AsNoTracking()
+            .Where(revision => revision.WorkspaceId == workspace.WorkspaceId &&
+                revision.NodeId == nodeId && revision.Id == revisionId &&
+                articles.Any(node => node.Id == revision.NodeId && node.CurrentRevisionId != null))
+            .Select(revision => new ArticleRevision(
+                revision.Id, revision.Version, revision.Title, revision.ContentMarkdown,
+                revision.CreatedAt, revision.CreatedBy))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public Task<ArticleResult> UpdateAsync(
         Guid nodeId,
         int expectedRevisionVersion,

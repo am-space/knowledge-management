@@ -2,6 +2,8 @@
 
 The local SQLite server exposes three Article tools over Streamable HTTP at `/mcp`. MCP, the
 HTTP API, and the web editor share one application process and one SQLite database.
+The [Article search contract](knowledge-contracts.md#workspace-article-search) defines the arguments
+and response page for the planned `search_knowledge` tool.
 
 ## Connect a client
 

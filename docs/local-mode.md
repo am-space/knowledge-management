@@ -105,8 +105,9 @@ simplified local-only domain model.
 
 ## Search capabilities
 
-Local plans use SQLite FTS5 for keyword search, recursive CTEs for recursive hierarchy traversal,
-and indexed relational tables for graph relations.
+The [workspace search HTTP API](knowledge-contracts.md#workspace-article-search) uses SQLite FTS5
+to find current Article titles and Markdown and return their matching revision IDs. Recursive CTEs
+for hierarchy traversal and indexed relational tables for graph relations remain planned.
 
 Local vector search is not part of the accepted initial profile. The application must expose search
 capabilities explicitly so callers can omit semantic similarity when it is unavailable. A local

@@ -53,6 +53,9 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Two workspaces cannot read or update each other's Articles | Application tests on both providers; HTTP tests with two persisted owners/workspaces and unchanged-data checks |
 | Database rejects self-parenting and cross-workspace parent, revision, and current-pointer references | `KnowledgeNodeTests` and `KnowledgeMigrationTests` on SQLite and PostgreSQL |
 | Upgrades from the Milestone 1 schema preserve owner selection, root discovery, node and revision IDs, provenance, exact Markdown, revision history, and the current pointer, with no pending model changes | `KnowledgeMigrationTests` on both providers |
+| Search migration indexes pre-existing current content and excludes superseded revisions | `KnowledgeMigrationTests` on both providers |
+| Scoped search for title and Markdown terms, excerpts, stable pagination, exact revision reads after edits, archive filtering, empty matches, and workspace isolation | `ArticleEndpointTests` on both providers |
+| Article search across content that exceeds PostgreSQL's native vector size | `ArticleEndpointTests` on PostgreSQL |
 | HTTP success/error shapes, validation, cancellation and denied hosted context | `ArticleEndpointTests` |
 | Content-bearing database failures produce safe logs and generic responses | `ArticleEndpointTests.PersistenceFailure_RedactsLogsAndResponseAndRollsBack`; middleware unit tests |
 | Workspace and Article navigation races, draft safety, continuation retry, and unavailable storage | `src/Knowledge.Web/src/App.test.tsx` |
@@ -110,7 +113,7 @@ Chromium exercises the integrated navigation and draft flow through real HTTP an
 Browser tests and their independent Playwright dependencies live in `tests/Knowledge.E2E.Tests/`.
 Architecture tests remain a reserved directory. The local MCP contract is verified on SQLite.
 Shared Article service and HTTP coverage runs against SQLite and PostgreSQL. Hosted authentication,
-search, background work, and AI processing are deferred.
+vector search, background work, and AI processing are deferred.
 
 Run focused checks while iterating and full verification before delivery. Never report unavailable,
 skipped, or sandbox-blocked checks as passed. A local pass does not establish CI success; the
