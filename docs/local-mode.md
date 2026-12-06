@@ -37,10 +37,11 @@ shown in `.env.example`.
   the browser or through HTTP.
 - Browse workspace roots and direct children, and create, reopen, edit, preview, and save Articles.
 - Preserve immutable revisions and report stale saves as conflicts.
+- Connect an MCP client to create, read, and edit Articles through the same local server.
 
-MCP, export/import, and hosted authentication are not yet available. Start the web client separately
-with `npm run dev --prefix src/Knowledge.Web`; the server does not host its production assets yet.
-The tree discovers saved Articles from the selected workspace on the server.
+Start the web client separately with `npm run dev --prefix src/Knowledge.Web`. The tree discovers
+saved Articles from the selected workspace on the server. See [local MCP](mcp.md) to enable the
+endpoint, connect a client over loopback, and select the workspace in server configuration.
 
 ## Shipped local identity and workspace resolution
 

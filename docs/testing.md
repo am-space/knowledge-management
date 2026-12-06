@@ -24,8 +24,8 @@ npm run install-browser --prefix tests/Knowledge.E2E.Tests -- --with-deps
 | --- | --- |
 | `--backend` | .NET build/compiler analysis and unit tests |
 | `--frontend` | ESLint, TypeScript, Vitest component tests, and Vite production build |
-| `--integration` | .NET build and provider/HTTP tests; Docker Compose or `KNOWLEDGE_TEST_POSTGRES` required |
-| `--e2e` | .NET build and Chromium workflows against Vite, HTTP, and a temporary SQLite database |
+| `--integration` | .NET build, provider, HTTP, and local MCP tests. Requires Docker Compose or `KNOWLEDGE_TEST_POSTGRES`. |
+| `--e2e` | .NET build and Chromium workflows against Vite, HTTP, MCP, and a temporary SQLite database |
 | `--all` | All of the above; the full CI lane invokes this same command |
 
 Run setup before verification. The integration lane starts the Compose PostgreSQL service unless
@@ -61,6 +61,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
 | Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
+| MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
+| MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
 implement PostgreSQL row-level security. Legacy Article HTTP tests inject a trusted second workspace
@@ -106,8 +108,9 @@ Chromium exercises the integrated navigation and draft flow through real HTTP an
 
 .NET test projects live under `tests/`. Frontend component tests live beside their React source.
 Browser tests and their independent Playwright dependencies live in `tests/Knowledge.E2E.Tests/`.
-Architecture tests remain a reserved directory. MCP, hosted authentication, search, background work,
-and AI processing are deferred and have no executable tests yet.
+Architecture tests remain a reserved directory. The local MCP contract is verified on SQLite.
+Shared Article service and HTTP coverage runs against SQLite and PostgreSQL. Hosted authentication,
+search, background work, and AI processing are deferred.
 
 Run focused checks while iterating and full verification before delivery. Never report unavailable,
 skipped, or sandbox-blocked checks as passed. A local pass does not establish CI success; the

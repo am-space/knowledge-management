@@ -10,6 +10,7 @@ material.
 | [`architecture.md`](architecture.md) | Runtime profiles, module boundaries, and dependency direction |
 | [`database-schema.md`](database-schema.md) | Conceptual relational model and provider constraints |
 | [`knowledge-contracts.md`](knowledge-contracts.md) | Knowledge application inputs, results, HTTP shapes, and errors |
+| [`mcp.md`](mcp.md) | Local MCP client setup, trusted workspace selection, and Article tool schemas |
 | [`local-mode.md`](local-mode.md) | SQLite local profile, capabilities, and limitations |
 | [`frontend.md`](frontend.md) | React and Material UI client direction |
 | [`testing.md`](testing.md) | Executable coverage, verification commands, and remaining test boundaries |
@@ -22,6 +23,7 @@ material.
 - [`ADR-0003`](adr/0003-react-and-material-ui-web-client.md) — React and Material UI web client
 - [`ADR-0004`](adr/0004-explicit-revision-version-and-trusted-workspace-context.md) — explicit revision version and trusted workspace context
 - [`ADR-0005`](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) — authorized workspace routes and initial hierarchy provenance
+- [`ADR-0006`](adr/0006-local-mcp-streamable-http.md) — loopback MCP and host-selected workspace scope
 
 Start new decisions from [`adr/template.md`](adr/template.md).
 

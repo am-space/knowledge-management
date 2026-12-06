@@ -10,7 +10,8 @@ The local SQLite profile provisions a personal workspace. Use the web client to 
 workspaces, discover saved Articles from the server, and create, reopen, edit, and preview Markdown
 Articles at the root or under an existing Article. Saves create immutable revisions with explicit
 conflict detection. SQLite and PostgreSQL integration tests verify persistence, isolation, and
-upgrades. Hosted authentication, hierarchy moves, search, relations, and MCP remain future work.
+upgrades. A local agent can connect through [MCP](docs/mcp.md) to create, read, and edit Articles in
+the same SQLite installation.
 
 ## Prerequisites and setup
 

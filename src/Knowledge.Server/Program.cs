@@ -1,6 +1,7 @@
 using Knowledge.Server;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Knowledge.Presentation;
+using Knowledge.Server.Knowledge.Presentation.Mcp;
 using Knowledge.Server.Workspaces.Presentation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -12,6 +13,7 @@ builder.Logging.AddSimpleConsole(options => options.TimestampFormat = "yyyy-MM-d
 
 builder.Services.AddOpenApi();
 builder.Services.AddPersistence(builder.Configuration, builder.Environment.ContentRootPath);
+var localMcp = LocalMcpEndpoint.Configure(builder);
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
     .AddCheck<PersistenceHealthCheck>("persistence", tags: ["ready"]);
@@ -38,6 +40,10 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 app.MapArticleEndpoints();
 app.MapWorkspaceEndpoints();
 app.MapScopedArticleEndpoints();
+if (localMcp)
+{
+    app.MapLocalMcp();
+}
 
 app.Run();
 

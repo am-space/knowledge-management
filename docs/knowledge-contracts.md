@@ -4,6 +4,7 @@ This page defines the legacy Article API and the
 [Milestone 2 API](#milestone-2-workspaces-and-navigation-contract) for personal workspaces,
 owner-authorized selection, and scoped Article discovery and editing. The web client uses these
 scoped routes for [workspace selection and Article navigation](frontend.md#workspace-selection-and-article-navigation).
+The [local MCP contract](mcp.md) exposes the same Article create, read, and update use cases to agents.
 
 ## Trusted workspace context
 
@@ -69,8 +70,8 @@ The Article application boundary has these inputs and results:
 
 These operations are implemented by the transport-independent `ArticleService`. Its result carries
 one of the statuses above, an Article on success, field errors for validation failure, or the
-current version for a revision conflict. HTTP and future MCP adapters map that result without
-reimplementing workspace, revision, or concurrency behavior.
+current version for a revision conflict. HTTP and local MCP map that result and share the same
+workspace, revision, and concurrency rules.
 
 Titles and Markdown are required, non-null strings. Markdown may be empty. A title containing only whitespace is invalid, and a
 title cannot exceed 500 characters after surrounding whitespace is removed. Unknown or unsupported
@@ -102,8 +103,7 @@ Milestone 1 exposes:
 | `PUT /api/articles/{id}` | `{ "expectedRevisionVersion": integer, "title": string, "contentMarkdown": string }` | `200 OK` with the updated Article body |
 
 Create and update return the same Article representation as get. The API does not use `ETag` or
-`If-Match` in Milestone 1; the explicit version is transport-independent and is also available to
-future MCP adapters.
+`If-Match` in Milestone 1. The local MCP tools use the same explicit version.
 
 Failures use `application/problem+json` and RFC 9457 Problem Details. Each response includes
 `type`, `title`, `status`, and `traceId`. Validation responses additionally include an `errors`
