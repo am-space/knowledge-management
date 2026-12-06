@@ -210,20 +210,6 @@ internal static class ScopedArticleEndpoints
     private sealed record ScopedUpdateArticleRequest(
         int ExpectedRevisionVersion, string? Title, string? ContentMarkdown, JsonElement ParentId);
 
-    private sealed record ScopedArticleResponse(
-        Guid Id,
-        Guid WorkspaceId,
-        Guid? ParentId,
-        string Type,
-        DateTime CreatedAt,
-        Guid CreatedBy,
-        ArticleRevisionResponse CurrentRevision)
-    {
-        public static ScopedArticleResponse From(Article article) => new(
-            article.Id, article.WorkspaceId, article.ParentId, "article", article.CreatedAt.UtcDateTime,
-            article.CreatedBy, ArticleRevisionResponse.From(article.CurrentRevision));
-    }
-
     private sealed record ArticleSummaryResponse(
         Guid Id,
         Guid WorkspaceId,

@@ -8,7 +8,8 @@ personal workspace create/list/get/rename HTTP operations, and development OpenA
 dotnet run --project src/Knowledge.Server --urls http://localhost:5080
 ```
 
-`Knowledge/` implements Article domain behavior, application services, and HTTP presentation.
+`Knowledge/` implements Article domain behavior, application services, HTTP presentation, and
+the opt-in [local MCP endpoint](../../docs/mcp.md).
 `Workspaces/` implements local identity, workspace bootstrap, and owner-authorized workspace operations. Shared persistence and generated
 provider migrations live under `Infrastructure/Persistence/`. Remaining module and infrastructure
 README directories describe planned boundaries, not executable capabilities.

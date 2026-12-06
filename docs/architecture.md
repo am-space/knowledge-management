@@ -3,19 +3,22 @@
 ## System shape
 
 The application is a feature-oriented modular monolith implemented with .NET 10 and ASP.NET Core.
-It exposes Article and personal workspace application services through HTTP. Scoped Article routes
-authorize the route workspace for each request and support root and direct-child navigation. The
-React client uses the legacy Article routes. During development, Vite serves the client and proxies
-HTTP requests. MCP and production client hosting are deferred.
+It exposes Article and personal workspace application services through HTTP. The React client uses
+scoped Article routes that authorize each workspace request and support root and direct-child
+navigation. During development, Vite serves the client and proxies HTTP requests. Native clients
+can create, read, and edit Articles through the opt-in [local MCP endpoint](mcp.md).
 
 ```mermaid
 flowchart TD
     Web["React editor and preview"] --> Http["HTTP adapters"]
+    Agent["Local agent"] --> Mcp["Loopback MCP adapter"]
+    Mcp --> WorkspaceService
+    Mcp --> ArticleService
     Http --> ArticleService["ArticleService"]
     Http --> WorkspaceService["WorkspaceService"]
     Context["Trusted local actor and default workspace"] --> WorkspaceService
     Context --> ArticleService
-    WorkspaceService -->|"Authorized route workspace"| ArticleService
+    WorkspaceService -->|"Authorized workspace"| ArticleService
     WorkspaceService --> Domain["Workspace ownership"]
     ArticleService --> RevisionDomain["Nodes and immutable revisions"]
     WorkspaceService --> Persistence["EF Core persistence"]
@@ -52,14 +55,14 @@ lifecycle of its own.
 The same application supports two persistence profiles:
 
 - **Local:** single process, SQLite file, one automatically created personal workspace, and optional
-  additional owned workspaces.
+  additional owned workspaces. The same process serves the web API and optional loopback MCP.
 - **Server:** PostgreSQL persistence is implemented and tested; hosted authentication, multi-user
   deployment, `pgvector`, and optional `ltree` are planned. Article and workspace HTTP calls fail
   closed with `403` until the host supplies a trusted actor and workspace resolver.
 
 Both profiles preserve stable identifiers, revision behavior, workspace ownership, use cases, and
-Article application contracts, with MCP planned as another adapter. Provider-specific capabilities
-are explicit; local mode does not claim semantic vector search until an implementation is selected.
+Article application contracts. The local MCP adapter authorizes its host-selected workspace
+through the same workspace service used by scoped HTTP requests.
 
 Local mode is not an offline replica of the server profile. Export/import is planned for initial
 portability and is not yet implemented. Synchronization and cross-database conflict resolution

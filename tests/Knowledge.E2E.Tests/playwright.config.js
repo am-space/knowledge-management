@@ -27,6 +27,7 @@ export default defineConfig({
         ASPNETCORE_ENVIRONMENT: 'Production',
         Persistence__Provider: 'Sqlite',
         Persistence__SqliteConnectionString: `Data Source=${databasePath}`,
+        LocalMcp__Enabled: 'true',
       },
       gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
     },
