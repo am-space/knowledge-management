@@ -56,6 +56,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Search migration indexes pre-existing current content and excludes superseded revisions | `KnowledgeMigrationTests` on both providers |
 | Scoped search for title and Markdown terms, excerpts, stable pagination, exact revision reads after edits, archive filtering, empty matches, and workspace isolation | `ArticleEndpointTests` on both providers |
 | Article search across content that exceeds PostgreSQL's native vector size | `ArticleEndpointTests` on PostgreSQL |
+| Search dialog states, continuation retry, ignored late responses, and draft safety when opening a match | `src/Knowledge.Web/src/App.test.tsx` |
+| Keyboard search and open for a nested Markdown match in the active workspace, including draft confirmation and focus | `tests/Knowledge.E2E.Tests/article-search.spec.js` against SQLite |
 | HTTP success/error shapes, validation, cancellation and denied hosted context | `ArticleEndpointTests` |
 | Content-bearing database failures produce safe logs and generic responses | `ArticleEndpointTests.PersistenceFailure_RedactsLogsAndResponseAndRollsBack`; middleware unit tests |
 | Workspace and Article navigation races, draft safety, continuation retry, and unavailable storage | `src/Knowledge.Web/src/App.test.tsx` |

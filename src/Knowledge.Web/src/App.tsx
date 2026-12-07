@@ -4,9 +4,11 @@ import CloudDoneOutlined from '@mui/icons-material/CloudDoneOutlined'
 import CloudOffOutlined from '@mui/icons-material/CloudOffOutlined'
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined'
 import SaveOutlined from '@mui/icons-material/SaveOutlined'
+import SearchOutlined from '@mui/icons-material/SearchOutlined'
 import { Alert, AppBar, Box, Button, Chip, CircularProgress, CssBaseline, Divider, Paper, Stack, Tab, Tabs, TextField, ThemeProvider, Toolbar, Typography, createTheme, useMediaQuery } from '@mui/material'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import ArticleSearchDialog from './ArticleSearchDialog'
 import ArticleTree, { type ArticleParent, type RevealTarget } from './ArticleTree'
 import WorkspacePanel from './WorkspacePanel'
 import { createArticle, getArticle, listArticles, updateArticle, type Article, type ArticlePage, type ArticleRevision } from './articleClient'
@@ -19,7 +21,7 @@ import { readWorkspacePreference, rememberWorkspace } from './workspacePreferenc
 type ConnectionState = 'checking' | 'connected' | 'unavailable'
 type EditorMode = 'source' | 'preview'
 type Editor = { kind: 'new'; parent: ArticleParent | null } | { kind: 'existing'; article: Article }
-type Destination = { kind: 'workspace'; id: string } | { kind: 'article'; id: string }
+type Destination = { kind: 'workspace'; id: string } | { kind: 'article'; id: string; fromSearch?: true }
 type Draft = { title: string; contentMarkdown: string }
 const emptyDraft: Draft = { title: '', contentMarkdown: '' }
 
@@ -41,6 +43,7 @@ export default function App() {
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [mode, setMode] = useState<EditorMode>('source')
   const [saving, setSaving] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [opening, setOpening] = useState<Destination | null>(null)
   const [saveError, setSaveError] = useState<ApiError | null>(null)
   const [navigationError, setNavigationError] = useState<{ error: ApiError; destination?: Destination } | null>(null)
@@ -50,12 +53,16 @@ export default function App() {
   const write = useRef<AbortController | null>(null)
   const initialized = useRef(false)
   const titleInput = useRef<HTMLInputElement>(null)
-  const [titleFocusRequest, setTitleFocusRequest] = useState(0)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const [focusRequest, setFocusRequest] = useState<{ target: 'title' | 'search' }>()
 
   const selected = editor?.kind === 'existing' ? editor.article : null
   const original = selected?.currentRevision ?? emptyDraft
   const dirty = editor !== null && (draft.title !== original.title || draft.contentMarkdown !== original.contentMarkdown)
   const editorBusy = saving || opening !== null
+  const searchOpening = opening?.kind === 'article' && opening.fromSearch === true
+  const failedDestination = navigationError?.destination
+  const searchOpenError = failedDestination?.kind === 'article' && failedDestination.fromSearch ? navigationError?.error : undefined
   const workspaces = new Map(directory.items.map((workspace) => [workspace.id, workspace]))
   for (const workspace of knownWorkspaces.values()) workspaces.set(workspace.id, workspace)
 
@@ -74,8 +81,9 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (titleFocusRequest > 0) titleInput.current?.focus()
-  }, [titleFocusRequest])
+    if (focusRequest?.target === 'title') titleInput.current?.focus()
+    if (focusRequest?.target === 'search') searchButton.current?.focus()
+  }, [focusRequest])
 
   useEffect(() => {
     if (!dirty) return
@@ -100,6 +108,7 @@ export default function App() {
 
   const navigate = async (destination: Destination) => {
     if (destination.kind === 'article' && scope?.generation !== workspaceGeneration.current) return
+    if (destination.kind === 'article' && destination.fromSearch && navigation.current) return
     if (!canNavigate()) return
     navigation.current?.abort()
     const controller = new AbortController()
@@ -108,6 +117,7 @@ export default function App() {
     setNavigationError(null)
     try {
       if (destination.kind === 'workspace') {
+        setSearchOpen(false)
         const workspace = await getWorkspace(destination.id, controller.signal)
         if (controller.signal.aborted) return
         const roots = await listArticles(workspace.id, null, null, controller.signal)
@@ -125,7 +135,8 @@ export default function App() {
         const article = await getArticle(scope.workspaceId, destination.id, controller.signal)
         if (controller.signal.aborted || scope.generation !== workspaceGeneration.current) return
         adoptArticle(article)
-        setTitleFocusRequest((current) => current + 1)
+        setSearchOpen(false)
+        setFocusRequest({ target: 'title' })
         setStatus(`Opened revision ${article.currentRevision.version}`)
       }
       setSaveError(null)
@@ -166,7 +177,7 @@ export default function App() {
     setNavigationError(null)
     setStatus('')
     setMode('source')
-    setTitleFocusRequest((current) => current + 1)
+    setFocusRequest({ target: 'title' })
   }
 
   const save = async () => {
@@ -207,6 +218,19 @@ export default function App() {
   }
 
   const openArticle = (id: string) => void navigate({ kind: 'article', id })
+  const clearSearchOpenError = () => {
+    if (searchOpenError) setNavigationError(null)
+  }
+  const closeSearch = () => {
+    if (searchOpening) {
+      navigation.current?.abort()
+      navigation.current = null
+      setOpening(null)
+    }
+    clearSearchOpenError()
+    setSearchOpen(false)
+    setFocusRequest({ target: 'search' })
+  }
   const selectWorkspace = (id: string) => {
     initialized.current = true
     void navigate({ kind: 'workspace', id })
@@ -235,6 +259,8 @@ export default function App() {
             <Typography variant="h6" component="h2">Articles</Typography>
             <Button startIcon={<AddOutlined />} onClick={() => beginCreate(null)} disabled={saving}>New</Button>
           </Stack>
+          <Button ref={searchButton} variant="outlined" fullWidth startIcon={<SearchOutlined />} aria-haspopup="dialog"
+            disabled={editorBusy} onClick={() => setSearchOpen(true)} sx={{ my: 1, justifyContent: 'flex-start' }}>Search articles</Button>
           <Box sx={{ maxHeight: { xs: '38vh', md: '70vh' }, overflowY: 'auto' }}>
             <ArticleTree key={scope.generation} workspaceId={scope.workspaceId} roots={scope.roots}
               selectedId={selected?.id} openingId={opening?.kind === 'article' ? opening.id : undefined}
@@ -243,7 +269,7 @@ export default function App() {
         </>}
       </Paper>
       <Box sx={{ p: { xs: 2, sm: 3, lg: 5 }, minWidth: 0 }}>
-        {navigationError && <Alert severity="error" sx={{ mb: 2 }}>
+        {navigationError && !searchOpenError && <Alert severity="error" sx={{ mb: 2 }}>
           {errorMessage(navigationError.error)}
           <Stack direction="row" flexWrap="wrap" gap={1}>
             {navigationError.destination && <Button color="inherit" disabled={saving} onClick={() => {
@@ -294,6 +320,9 @@ export default function App() {
         </Stack>}
       </Box>
     </Box>
+    {scope && searchOpen && <ArticleSearchDialog key={scope.generation} workspaceId={scope.workspaceId}
+      openingArticle={searchOpening} openError={searchOpenError} onClearOpenError={clearSearchOpenError}
+      onOpen={(id) => void navigate({ kind: 'article', id, fromSearch: true })} onClose={closeSearch} />}
     <Box component="footer" role="status" sx={{ position: 'sticky', bottom: 0, px: 2, py: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
       <Typography variant="body2" color="text.secondary">
         {opening ? opening.kind === 'workspace' ? 'Opening workspace…' : 'Opening article…' : status || 'Ready'}
