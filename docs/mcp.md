@@ -83,10 +83,14 @@ Article, pass the `currentRevision.version` you read as `expectedRevisionVersion
 appends a revision and preserves the Article ID, parent, and history.
 
 Each successful call returns the same
-[Article representation](knowledge-contracts.md#representations) as the scoped HTTP API,
-including the additional `workspaceId` and nullable `parentId` fields. The Article is available in
+[Article representation](knowledge-contracts.md#move-and-hierarchy) as the scoped HTTP API,
+including `workspaceId`, nullable `parentId`, `status`, and `structureVersion`. The Article is available in
 `structuredContent` and as JSON in the first `content` text block. Both include the exact current
 Markdown and current revision's ID, version, title, and provenance.
+
+The [hierarchy context contract](knowledge-contracts.md#move-and-hierarchy) describes the
+application result for the upcoming `get_context` tool. Its ancestors are workspace-scoped,
+exclude the subject, and come from one committed read. A root has an empty list.
 
 ## Tool errors
 

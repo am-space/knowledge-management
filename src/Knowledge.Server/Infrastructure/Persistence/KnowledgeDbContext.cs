@@ -17,12 +17,14 @@ public abstract class KnowledgeDbContext(DbContextOptions options) : DbContext(o
 
     public DbSet<KnowledgeRevision> KnowledgeRevisions => Set<KnowledgeRevision>();
 
+    public DbSet<ArticleStructureChange> ArticleStructureChanges => Set<ArticleStructureChange>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(KnowledgeDbContext).Assembly);
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        RejectRevisionChanges();
+        RejectHistoryChanges();
         var saveState = PrepareInitialRevisionSave();
         if (saveState is null)
         {
@@ -88,16 +90,22 @@ public abstract class KnowledgeDbContext(DbContextOptions options) : DbContext(o
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
     {
-        RejectRevisionChanges();
+        RejectHistoryChanges();
         return SaveChangesWithInitialRevisionsAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private void RejectRevisionChanges()
+    private void RejectHistoryChanges()
     {
         if (ChangeTracker.Entries<KnowledgeRevision>().Any(entry =>
                 entry.State is EntityState.Modified or EntityState.Deleted))
         {
             throw new InvalidOperationException("Knowledge revisions are immutable.");
+        }
+
+        if (ChangeTracker.Entries<ArticleStructureChange>().Any(entry =>
+                entry.State is EntityState.Modified or EntityState.Deleted))
+        {
+            throw new InvalidOperationException("Article structure changes are immutable.");
         }
     }
 

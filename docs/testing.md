@@ -65,6 +65,9 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
 | Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
+| Scoped ancestor paths, audited moves including moves to root, token conflicts, unavailable destinations, and rollback on audit failure | `ArticleEndpointTests.HierarchyRoutes_MoveAuditAndContextFollowTheAuthorizedWorkspace` on both providers |
+| Ancestor limit and full-depth cycle check, archive eligibility, competing moves, concurrent content edits, and pre-commit cancellation | `ArticleServiceTests.Hierarchy_*` on both providers |
+| Hierarchy upgrade preserves root and nested provenance, revision pointers, and subsequent search projection updates | `KnowledgeMigrationTests` on both providers |
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
 | MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
 | MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
@@ -118,7 +121,8 @@ Run each provider scenario with the same assertions on SQLite and PostgreSQL. Va
 provider setup and mechanisms used to arrange the fixture or interleave requests. Check live
 state and persisted provenance after reloading from a fresh context. For races, use separate
 connections and coordinate the interleaving. When both orders are specified, force each order.
-The delivery issues add the executable coverage.
+The [executable evidence](#executable-evidence) lists the delivered scenarios. The remaining
+coverage lands with the corresponding operations.
 
 | Delivery | Scenario | Required result on both providers |
 | --- | --- | --- |

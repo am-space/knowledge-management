@@ -56,6 +56,8 @@ These workspace operations are implemented; the full hosted role matrix remains 
 Id
 WorkspaceId
 ParentId
+InitialParentId
+StructureVersion
 Type
 CurrentRevisionId
 Status
@@ -66,32 +68,35 @@ CreatedBy
 The node carries stable identity and current structural state. Milestone 1 Articles were created
 as roots with a null `ParentId`. Scoped creation can also assign an existing Article as a parent.
 
-The Milestone 2 contract permits `ParentId` assignment only at creation. The immutable
-initial parent, node `CreatedBy`, and node `CreatedAt` attribute that structural choice; parent
-assignment commits with revision 1 and the current pointer. Content edits cannot change the parent.
-Existing roots retain their null parent and original provenance. The existing composite parent
+At creation, `InitialParentId` and `ParentId` receive the same value. The immutable
+initial parent, node `CreatedBy`, and node `CreatedAt` attribute that structural choice. Parent
+assignment commits with revision 1 and the current pointer. The move operation changes
+`ParentId` separately from content. The composite parent
 foreign key and self-parent check reinforce workspace and identity constraints. The application
-verifies that the parent is an active Article with a committed current revision in the same
+verifies that the destination is an active Article with a committed current revision in the same
 workspace. The `(WorkspaceId, ParentId, CreatedAt, Id)` index supports listing roots and direct
-children in creation order. The CLI-generated migration replaces the shorter parent index
-without changing stored Article or revision rows.
+children in creation order.
 See [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) and the
-[planned structural provenance](#structural-provenance).
+[structural provenance](#structural-provenance).
 
 ### Structural provenance
 
-[ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the schema requirements for
-future moves and status transitions. Preserve the initial parent separately before `ParentId`
-becomes mutable. Backfill the initial parent from the stored parent and set the structure
-version to 1 without adding move or status records. Existing null parents, creator metadata,
-node IDs, and revision IDs and pointers retain their values.
+The [ADR-0008](adr/0008-article-structure-and-relation-audit.md) migration backfills
+`InitialParentId` from the existing parent and initializes `StructureVersion` to 1. Null parents,
+creation metadata, node IDs, and revision IDs and pointers retain their values. Creation
+provenance and audit entries are immutable through EF Core.
 
-Each later change stores a workspace-scoped record containing the node, trusted actor, UTC time,
-operation, before and after structure versions, and the changed field's before and after values.
-Enforce one change record per node and resulting structure version. Save that record in the same
-transaction as the new live parent or explicit status and the version increment. Effective
-archive status follows the live parent chain. Descendants need no status writes when an
-ancestor is archived.
+An `ArticleStructureChanges` row records the workspace, node, trusted actor, UTC time, operation,
+versions before and after, and parent IDs before and after. The primary key is workspace, node,
+and resulting version. A check enforces consecutive versions, and foreign keys keep node and
+parent references in the same workspace. Each move atomically updates the live parent and
+structure version and inserts the audit row.
+
+Both providers walk `ParentId` with a recursive CTE. Context bounds the returned ancestor list,
+while move validation walks the full ancestry. PostgreSQL locks the workspace row and SQLite
+reserves its writer before the move reads either path. Nested creation and content updates use
+the same guard. Status transition auditing will use this version sequence when archive and
+restore operations are delivered.
 
 ### KnowledgeRevision
 
@@ -159,7 +164,7 @@ or cross-workspace results.
 | Tenant isolation | Application checks; possible future RLS | Application checks in a single-process profile |
 | Migrations | `PostgreSqlKnowledgeDbContext` history | `SqliteKnowledgeDbContext` history |
 
-Ancestor and recursive traversal, relations, and vector search remain planned.
+Typed relations and vector search remain planned.
 Migration tests upgrade both providers from the Milestone 1 schema. They verify that the original
 owner can select the same workspace and discover the same Article as a root, with the original
 revision history, exact Markdown, and current pointer. They also reject model drift and exercise

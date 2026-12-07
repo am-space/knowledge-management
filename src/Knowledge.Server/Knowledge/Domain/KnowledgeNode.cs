@@ -29,6 +29,7 @@ public sealed class KnowledgeNode
             Id = id,
             WorkspaceId = workspaceId,
             ParentId = parentId,
+            InitialParentId = parentId,
             Type = KnowledgeNodeType.Article,
             Status = KnowledgeNodeStatus.Active,
             CreatedBy = createdBy,
@@ -96,6 +97,10 @@ public sealed class KnowledgeNode
     public Guid WorkspaceId { get; private set; }
 
     public Guid? ParentId { get; private set; }
+
+    public Guid? InitialParentId { get; private set; }
+
+    public int StructureVersion { get; private set; } = 1;
 
     public KnowledgeNodeType Type { get; private set; }
 

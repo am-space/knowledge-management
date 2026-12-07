@@ -19,6 +19,8 @@ internal static class ScopedArticleEndpoints
         articles.MapPost("/", CreateAsync);
         articles.MapGet("/search", SearchAsync);
         articles.MapGet("/{id}", GetAsync);
+        articles.MapGet("/{id}/context", GetContextAsync);
+        articles.MapPut("/{id}/parent", MoveAsync);
         articles.MapGet("/{id}/revisions/{revisionId}", GetRevisionAsync);
         articles.MapPut("/{id}", UpdateAsync);
     }
@@ -223,7 +225,7 @@ internal static class ScopedArticleEndpoints
         {
             return ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
             {
-                ["parentId"] = ["An Article's parent can only be set at creation."],
+                ["parentId"] = ["Use the Article parent route to move an Article."],
             });
         }
 
@@ -267,6 +269,65 @@ internal static class ScopedArticleEndpoints
         return result is null ? ArticleProblems.RevisionNotFound(context) : Results.Ok(ArticleRevisionResponse.From(result));
     }
 
+    private static async Task<IResult> GetContextAsync(
+        string id,
+        ArticleHierarchyService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        var path = await service.GetContextAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(), articleId, cancellationToken);
+        return path is null ? ArticleProblems.NotFound(context) : Results.Ok(path);
+    }
+
+    private static async Task<IResult> MoveAsync(
+        string id,
+        ScopedMoveArticleRequest request,
+        ArticleHierarchyService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        Guid? parentId = null;
+        if (request.ParentId.ValueKind != JsonValueKind.Null)
+        {
+            if (request.ParentId.ValueKind != JsonValueKind.String ||
+                !ArticleEndpoints.TryParseCanonicalId(request.ParentId.GetString(), out var parent))
+            {
+                return ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["parentId"] = ["Parent ID must be a canonical lowercase hyphenated UUID or explicit null."],
+                });
+            }
+
+            parentId = parent;
+        }
+
+        var result = await service.MoveAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
+            articleId, parentId, request.ExpectedStructureVersion, cancellationToken);
+        return result.Status switch
+        {
+            ArticleMoveStatus.Moved => Results.Ok(result.Article),
+            ArticleMoveStatus.NotFound => ArticleProblems.NotFound(context),
+            ArticleMoveStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
+            ArticleMoveStatus.StructureConflict => ArticleProblems.StructureConflict(
+                context, result.CurrentStructureVersion!.Value),
+            ArticleMoveStatus.HierarchyConflict => ArticleProblems.HierarchyConflict(context),
+            ArticleMoveStatus.Archived => ArticleProblems.Archived(context),
+            _ => throw new InvalidOperationException($"Unexpected Article move result: {result.Status}."),
+        };
+    }
+
     private static IResult InvalidId(HttpContext context, string field, string name) =>
         ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
@@ -277,6 +338,8 @@ internal static class ScopedArticleEndpoints
 
     private sealed record ScopedUpdateArticleRequest(
         int ExpectedRevisionVersion, string? Title, string? ContentMarkdown, JsonElement ParentId);
+
+    private sealed record ScopedMoveArticleRequest(int ExpectedStructureVersion, JsonElement ParentId);
 
     private sealed record ArticleSummaryResponse(
         Guid Id,

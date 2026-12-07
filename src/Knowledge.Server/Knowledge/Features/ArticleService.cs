@@ -50,7 +50,7 @@ public sealed class ArticleService(
         // A child checks its parent in the same transaction that saves its initial revision.
         await using var transaction = parentId is null
             ? null
-            : await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            : await WorkspaceWriteTransaction.BeginAsync(dbContext, workspace.WorkspaceId, cancellationToken);
         if (parentId is Guid selectedParent && !await Articles(workspace)
             .AnyAsync(node => node.Id == selectedParent && node.CurrentRevisionId != null, cancellationToken))
         {
@@ -212,6 +212,8 @@ public sealed class ArticleService(
             return validation;
         }
 
+        await using var transaction = await WorkspaceWriteTransaction.BeginAsync(
+            dbContext, workspace.WorkspaceId, cancellationToken);
         var current = await Articles(workspace)
             .AsNoTracking()
             .Where(node => node.Id == nodeId)
@@ -221,7 +223,9 @@ public sealed class ArticleService(
                 node.CreatedAt,
                 node.CreatedBy,
                 node.CurrentRevisionId,
-                node.CurrentRevision == null ? 0 : node.CurrentRevision.Version))
+                node.CurrentRevision == null ? 0 : node.CurrentRevision.Version,
+                node.Status,
+                node.StructureVersion))
             .SingleOrDefaultAsync(cancellationToken);
 
         if (current is null || current.CurrentRevisionId is null)
@@ -234,7 +238,6 @@ public sealed class ArticleService(
             return Conflict(current.Version);
         }
 
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         var revision = new KnowledgeRevision(
             Guid.NewGuid(),
             workspace.WorkspaceId,
@@ -310,6 +313,8 @@ public sealed class ArticleService(
             {
                 WorkspaceId = workspace.WorkspaceId,
                 ParentId = current.ParentId,
+                Status = current.Status,
+                StructureVersion = current.StructureVersion,
             });
     }
 
@@ -335,6 +340,8 @@ public sealed class ArticleService(
                 {
                     WorkspaceId = node.WorkspaceId,
                     ParentId = node.ParentId,
+                    Status = node.Status,
+                    StructureVersion = node.StructureVersion,
                 })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -434,6 +441,8 @@ public sealed class ArticleService(
     {
         WorkspaceId = node.WorkspaceId,
         ParentId = node.ParentId,
+        Status = node.Status,
+        StructureVersion = node.StructureVersion,
     };
 
     private static ArticleRevision Map(KnowledgeRevision revision) => new(
@@ -454,7 +463,9 @@ public sealed class ArticleService(
         DateTimeOffset CreatedAt,
         Guid CreatedBy,
         Guid? CurrentRevisionId,
-        int Version);
+        int Version,
+        KnowledgeNodeStatus Status,
+        int StructureVersion);
 
     private sealed record CursorState(
         int Version,

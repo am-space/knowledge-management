@@ -106,8 +106,10 @@ simplified local-only domain model.
 ## Search capabilities
 
 The [workspace search HTTP API](knowledge-contracts.md#workspace-article-search) uses SQLite FTS5
-to find current Article titles and Markdown and return their matching revision IDs. Recursive CTEs
-for hierarchy traversal and indexed relational tables for graph relations remain planned.
+to find current Article titles and Markdown and return their matching revision IDs. The
+[Article hierarchy API](knowledge-contracts.md#move-and-hierarchy) uses recursive CTEs to read
+ancestor paths and validate audited moves. Indexed relational tables for graph relations remain
+planned.
 
 Local vector search is not part of the accepted initial profile. The application must expose search
 capabilities explicitly so callers can omit semantic similarity when it is unavailable. A local

@@ -47,6 +47,25 @@ internal static class ArticleProblems
         statusCode: StatusCodes.Status403Forbidden,
         extensions: Extensions(context));
 
+    public static IResult StructureConflict(HttpContext context, int currentStructureVersion) =>
+        Results.Problem(
+            type: "urn:knowledge:problem:structure-conflict",
+            title: "The Article structure has changed since it was read.",
+            statusCode: StatusCodes.Status409Conflict,
+            extensions: Extensions(context, ("currentStructureVersion", currentStructureVersion)));
+
+    public static IResult HierarchyConflict(HttpContext context) => Results.Problem(
+        type: "urn:knowledge:problem:hierarchy-conflict",
+        title: "The move would leave the Article without a valid path to a root.",
+        statusCode: StatusCodes.Status409Conflict,
+        extensions: Extensions(context));
+
+    public static IResult Archived(HttpContext context) => Results.Problem(
+        type: "urn:knowledge:problem:article-archived",
+        title: "The move requires an active Article and destination.",
+        statusCode: StatusCodes.Status409Conflict,
+        extensions: Extensions(context));
+
     public static IResult Unexpected(HttpContext context) => Results.Problem(
         title: "An unexpected error occurred.",
         statusCode: StatusCodes.Status500InternalServerError,
