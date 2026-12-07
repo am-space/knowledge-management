@@ -101,6 +101,27 @@ public sealed class ArticleMcpTests
         Assert.True(JsonElement.DeepEquals(validationProblem.GetProperty("errors"), invalid.GetProperty("errors")));
         Assert.True(JsonElement.DeepEquals(edited, await http.GetFromJsonAsync<JsonElement>(childPath, timeout.Token)));
 
+        var statusPath = $"/api/workspaces/{LocalWorkspaceContext.PersonalWorkspaceId:D}/articles/{parentId:D}/status";
+        using var archive = await http.PutAsJsonAsync(statusPath, new { status = "archived", expectedStructureVersion = 1 },
+            timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, archive.StatusCode);
+        ReadError(await mcp.CallToolAsync(get.Name, new Dictionary<string, object?> { ["id"] = childId },
+            cancellationToken: timeout.Token), "article-not-found");
+        edit["expectedRevisionVersion"] = 2;
+        ReadError(await mcp.CallToolAsync(update.Name, edit, cancellationToken: timeout.Token), "article-not-found");
+        ReadError(await mcp.CallToolAsync(create.Name, new Dictionary<string, object?>
+        {
+            ["title"] = "Hidden child",
+            ["contentMarkdown"] = "",
+            ["parentId"] = childId,
+        }, cancellationToken: timeout.Token), "article-not-found");
+        using var restore = await http.PutAsJsonAsync(statusPath, new { status = "active", expectedStructureVersion = 2 },
+            timeout.Token);
+        Assert.Equal(HttpStatusCode.OK, restore.StatusCode);
+        var reopened = ReadSuccess(await mcp.CallToolAsync(get.Name, new Dictionary<string, object?> { ["id"] = childId },
+            cancellationToken: timeout.Token));
+        Assert.True(JsonElement.DeepEquals(edited, reopened));
+
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
         var revisions = await db.KnowledgeRevisions.AsNoTracking().Where(revision => revision.NodeId == childId)

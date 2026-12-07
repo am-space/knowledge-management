@@ -6,6 +6,23 @@ public sealed class ArticleStructureChange
     {
     }
 
+    private ArticleStructureChange(
+        Guid workspaceId,
+        Guid nodeId,
+        int previousVersion,
+        string operation,
+        Guid actorId,
+        DateTimeOffset occurredAt)
+    {
+        WorkspaceId = workspaceId;
+        NodeId = nodeId;
+        PreviousVersion = previousVersion;
+        Version = checked(previousVersion + 1);
+        Operation = operation;
+        ActorId = actorId;
+        OccurredAt = occurredAt;
+    }
+
     internal static ArticleStructureChange RecordMove(
         Guid workspaceId,
         Guid nodeId,
@@ -14,17 +31,25 @@ public sealed class ArticleStructureChange
         Guid? parentId,
         Guid actorId,
         DateTimeOffset occurredAt) =>
-        new()
+        new(workspaceId, nodeId, previousVersion, "move", actorId, occurredAt)
         {
-            WorkspaceId = workspaceId,
-            NodeId = nodeId,
-            PreviousVersion = previousVersion,
-            Version = checked(previousVersion + 1),
-            Operation = "move",
             PreviousParentId = previousParentId,
             ParentId = parentId,
-            ActorId = actorId,
-            OccurredAt = occurredAt,
+        };
+
+    internal static ArticleStructureChange RecordStatus(
+        Guid workspaceId,
+        Guid nodeId,
+        int previousVersion,
+        KnowledgeNodeStatus previousStatus,
+        KnowledgeNodeStatus status,
+        Guid actorId,
+        DateTimeOffset occurredAt) =>
+        new(workspaceId, nodeId, previousVersion, status == KnowledgeNodeStatus.Archived ? "archive" : "restore",
+            actorId, occurredAt)
+        {
+            PreviousStatus = previousStatus,
+            Status = status,
         };
 
     public Guid WorkspaceId { get; private set; }
@@ -40,6 +65,10 @@ public sealed class ArticleStructureChange
     public Guid? PreviousParentId { get; private set; }
 
     public Guid? ParentId { get; private set; }
+
+    public KnowledgeNodeStatus? PreviousStatus { get; private set; }
+
+    public KnowledgeNodeStatus? Status { get; private set; }
 
     public Guid ActorId { get; private set; }
 

@@ -62,7 +62,7 @@ internal static class ArticleProblems
 
     public static IResult Archived(HttpContext context) => Results.Problem(
         type: "urn:knowledge:problem:article-archived",
-        title: "The move requires an active Article and destination.",
+        title: "The operation is blocked by an archived Article.",
         statusCode: StatusCodes.Status409Conflict,
         extensions: Extensions(context));
 

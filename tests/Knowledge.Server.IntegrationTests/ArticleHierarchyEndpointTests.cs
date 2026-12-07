@@ -18,7 +18,7 @@ public sealed partial class ArticleEndpointTests
     [Trait("Category", "PostgreSql")]
     public async Task HierarchyRoutes_MoveAuditAndContextFollowTheAuthorizedWorkspace(PersistenceProvider provider)
     {
-        var failAudit = new FailNextMoveAudit();
+        var failAudit = new FailNextStructureAudit();
         await using var factory = new ArticleApiFactory(provider: provider, saveInterceptor: failAudit);
         using var client = factory.CreateClient();
         await factory.SeedPostgreSqlAsync();
@@ -167,7 +167,7 @@ public sealed partial class ArticleEndpointTests
         }
     }
 
-    private sealed class FailNextMoveAudit : SaveChangesInterceptor
+    private sealed class FailNextStructureAudit : SaveChangesInterceptor
     {
         public bool Armed { get; set; }
 
@@ -178,7 +178,7 @@ public sealed partial class ArticleEndpointTests
                 .Any(entry => entry.State == EntityState.Added))
             {
                 Armed = false;
-                throw new DbUpdateException("Injected move audit insert failure.");
+                throw new DbUpdateException("Injected structure audit insert failure.");
             }
 
             return ValueTask.FromResult(result);

@@ -90,13 +90,15 @@ An `ArticleStructureChanges` row records the workspace, node, trusted actor, UTC
 versions before and after, and parent IDs before and after. The primary key is workspace, node,
 and resulting version. A check enforces consecutive versions, and foreign keys keep node and
 parent references in the same workspace. Each move atomically updates the live parent and
-structure version and inserts the audit row.
+structure version and inserts the audit row. Archive and restore use the same audit table and
+sequence. Their records carry the previous and new explicit status.
 
 Both providers walk `ParentId` with a recursive CTE. Context bounds the returned ancestor list,
 while move validation walks the full ancestry. PostgreSQL locks the workspace row and SQLite
-reserves its writer before the move reads either path. Nested creation and content updates use
-the same guard. Status transition auditing will use this version sequence when archive and
-restore operations are delivered.
+reserves its writer before a structural mutation reads ancestry. Nested creation and content
+updates use the same guard. Each status transition updates one Article row and leaves descendants'
+stored status and revision pointers intact. Ordinary reads check the scoped live ancestry in
+the statement that returns data. Recovery reads also include archived branches.
 
 ### KnowledgeRevision
 
@@ -182,8 +184,9 @@ uses FTS5 with the Unicode tokenizer and indexed workspace and node IDs. Postgre
 vector size limit, PostgreSQL indexes its set of lexemes alongside the title vector. SQLite updates
 search documents through node triggers, and PostgreSQL uses a node trigger and cascading deletion.
 A current pointer change and the corresponding index update share one database transaction. Search
-filters by live node status. The [archive contract](knowledge-contracts.md#archive-and-restore)
-extends filtering to effectively archived descendants when status transitions ship.
+filters by live status and ancestry. Archive and restore leave index documents in place, so
+restored Articles immediately match by their preserved revisions.
+See the [archive contract](knowledge-contracts.md#archive-and-restore).
 
 Search queries require an explicit workspace predicate and join the projection to the live node and
 its exact current revision. Old revisions remain readable under the

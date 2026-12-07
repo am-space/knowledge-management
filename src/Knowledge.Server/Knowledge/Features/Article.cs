@@ -34,6 +34,11 @@ public sealed record ArticleSummary(
     DateTimeOffset CreatedAt,
     Guid CurrentRevisionId,
     int CurrentRevisionVersion,
-    bool HasChildren);
+    bool HasChildren)
+{
+    internal string Status { get; init; } = "active";
+    internal string EffectiveStatus { get; init; } = "active";
+    internal int StructureVersion { get; init; }
+}
 
 public sealed record ArticlePage(IReadOnlyList<ArticleSummary> Items, string? NextCursor);
