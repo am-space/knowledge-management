@@ -74,8 +74,24 @@ foreign key and self-parent check reinforce workspace and identity constraints. 
 verifies that the parent is an active Article with a committed current revision in the same
 workspace. The `(WorkspaceId, ParentId, CreatedAt, Id)` index supports listing roots and direct
 children in creation order. The CLI-generated migration replaces the shorter parent index
-without changing stored Article or revision rows. Future moves require an explicit history design.
-See [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md).
+without changing stored Article or revision rows.
+See [ADR-0005](adr/0005-authorized-workspace-routes-and-initial-hierarchy.md) and the
+[planned structural provenance](#structural-provenance).
+
+### Structural provenance
+
+[ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the schema requirements for
+future moves and status transitions. Preserve the initial parent separately before `ParentId`
+becomes mutable. Backfill the initial parent from the stored parent and set the structure
+version to 1 without adding move or status records. Existing null parents, creator metadata,
+node IDs, and revision IDs and pointers retain their values.
+
+Each later change stores a workspace-scoped record containing the node, trusted actor, UTC time,
+operation, before and after structure versions, and the changed field's before and after values.
+Enforce one change record per node and resulting structure version. Save that record in the same
+transaction as the new live parent or explicit status and the version increment. Effective
+archive status follows the live parent chain. Descendants need no status writes when an
+ancestor is archived.
 
 ### KnowledgeRevision
 
@@ -114,10 +130,17 @@ TargetNodeId
 Type
 CreatedAt
 CreatedBy
+RemovedAt?
+RemovedBy?
 ```
 
-Both endpoints must belong to the same workspace. Relation uniqueness, allowed self-relations, and
-whether relation changes are versioned or audited remain explicit pre-implementation decisions.
+This relation model is planned. Use workspace-scoped foreign keys for both endpoints. Reinforce
+the prohibition on self-links and uniqueness of live edges by type and endpoint pair with
+database constraints or indexes. The symmetric `relates_to` pair uses canonical order. Record
+creation actor and time on insert and set both removal fields together on the first removal.
+Keep removed IDs and their provenance. The application validates direction, eligibility, and
+cycles in the write transaction under the workspace guard. See the
+[typed relation contract](knowledge-contracts.md#typed-relations).
 
 ## Derived and consistency data
 
@@ -154,7 +177,8 @@ uses FTS5 with the Unicode tokenizer and indexed workspace and node IDs. Postgre
 vector size limit, PostgreSQL indexes its set of lexemes alongside the title vector. SQLite updates
 search documents through node triggers, and PostgreSQL uses a node trigger and cascading deletion.
 A current pointer change and the corresponding index update share one database transaction. Search
-filters archived Articles by live node status.
+filters by live node status. The [archive contract](knowledge-contracts.md#archive-and-restore)
+extends filtering to effectively archived descendants when status transitions ship.
 
 Search queries require an explicit workspace predicate and join the projection to the live node and
 its exact current revision. Old revisions remain readable under the

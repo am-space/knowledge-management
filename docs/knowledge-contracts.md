@@ -328,8 +328,8 @@ Parent assignment, the node, revision 1, and the current-revision pointer commit
 This is the initial hierarchy provenance record; no synthetic content revision or separate move
 event is created. All later content updates retain that parent. Historical content does not imply
 a versioned hierarchy. Existing roots keep null parents and their original provenance; upgrade
-does not invent events or rewrite revisions. Moves, status transitions, and relations must define
-their own audit/version semantics before any such mutation ships.
+does not invent events or rewrite revisions. [ADR-0008](adr/0008-article-structure-and-relation-audit.md)
+extends this provenance when moves, status transitions, and relations are delivered.
 
 ### New-route errors and response allowlist
 
@@ -366,8 +366,8 @@ must match all query terms across those two fields. Words and numbers are matche
 using the database tokenizer. Combining marks stay attached to their word. Punctuation and
 whitespace in the query separate terms. The providers can differ in how they recognize tokens in
 stored text and how they select excerpt boundaries.
-Quotes, operators, and wildcards have no search syntax. An Article's own status determines its
-eligibility. Archive and restore operations will define any additional hierarchy behavior.
+Quotes, operators, and wildcards have no search syntax. The shipped search checks the Article's
+own status. The [archive contract](#archive-and-restore) extends eligibility to its ancestry.
 
 | Parameter | Rules |
 | --- | --- |
@@ -441,3 +441,112 @@ The Article navigation migration replaces the parent index to support ordered li
 bootstrapped owner, workspace, memberships, node IDs, revisions, and current pointers survive the
 upgrade unchanged. Both providers verify root discovery and legacy and scoped reads from an
 upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).
+
+## Article structure and relation contracts
+
+[ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the behavior to implement for
+move, archive/restore, and relation operations. The
+[compatibility and acceptance matrix](testing.md#article-structure-and-relation-acceptance-matrix)
+applies to SQLite and PostgreSQL. As each operation ships, its delivery adds the scoped HTTP
+representation, route, and error types. MCP adapters use the same application results and
+trusted workspace boundary.
+
+### Versions, provenance, and transaction boundaries
+
+| Operation | Required precondition | Committed state |
+| --- | --- | --- |
+| Move, including a move to the root | `expectedStructureVersion` for the moved Article | New parent, structure version +1, one move audit record |
+| Archive or restore status | `expectedStructureVersion` for the selected Article | New explicit status, structure version +1, one status audit record |
+| Edit or restore content | `expectedRevisionVersion` for the selected Article | Next immutable revision and new current pointer |
+| Create a relation | Both endpoints eligible, live edge absent, graph valid | New relation ID with actor and creation time |
+| Remove a relation | Exact relation ID in scope, live endpoints eligible for a first removal | Write-once removal actor and time on that relation |
+
+`structureVersion` is a positive integer beginning at 1 on existing and new Articles. Scoped
+reads and successful move and status responses carry the current value with the committed
+parent and explicit status. Content writes leave the structure version alone. Structural
+writes leave every revision and the current pointer alone. The node's original parent, creator,
+and creation time attribute version 1. Each later structural change records workspace, node,
+trusted actor, server UTC time, operation, versions before and after, and the previous and
+new parent or explicit status. Audit ordering within an Article uses the resulting structure
+version. An ancestor's move or status change leaves descendants' own parent, status, and
+versions intact.
+
+Load and validate each resource under the trusted workspace. After authorization and input
+validation, return the applicable scoped not-found result for missing, foreign, or unsupported
+resources before returning state or version conflicts. With in-scope resources, compare the
+expected structure version before checking eligibility or treating a request as a no-op. A stale
+value returns `StructureConflict` (HTTP 409) with `currentStructureVersion` and no content.
+An eligible same-parent move or already-satisfied status change with the current version succeeds
+with unchanged state, version, and audit history. After a successful change, repeating the old
+request returns a version conflict. Re-read state after a lost response before deciding to retry.
+
+Validate ancestry, effective status, and live edges after acquiring a write guard and inside the
+transaction that commits the change. Every write that can invalidate those checks participates,
+including child creation, edits and content restores, moves, status transitions, and relation
+mutations. PostgreSQL can lock the selected workspace row before reading dependent state. SQLite
+can reserve its writer before reading that state. Another transaction must validate against the
+committed winner after acquiring the guard. If a transaction is retried after a transient
+concurrency failure, it repeats scoped reads and validation. Publish a successful result only
+after commit. Rejection, rollback, or pre-commit cancellation leaves the live state, versions,
+revisions, and audit records as they were.
+
+### Move and hierarchy
+
+The destination is an eligible same-workspace Article or null for a root. Both the moved Article
+and a non-null destination must be effectively active. A self-parent request is a validation
+error (HTTP 400). Moving beneath a descendant is a hierarchy conflict (409). Check the full
+destination ancestry under the write guard. Moving an Article preserves its identity, content,
+and the parent links of its descendants. Context and navigation use the committed live path.
+
+### Archive and restore
+
+An Article is effectively active when its own status and every ancestor's status are active.
+Archive and restore change only the selected Article's explicit status and require active
+ancestors. With a current token, asking to archive an explicitly archived Article or restore an
+explicitly active Article is a no-op if its ancestors are active. A blocked status change, move,
+or relation mutation involving an effectively archived Article returns an archived-state
+conflict (409). Recovery restores a blocking ancestor first.
+
+Ordinary root and child lists, `hasChildren`, direct Article and revision reads, context, and
+search exclude effectively archived Articles. Ordinary reads by ID use the same not-found result
+as an absent Article. Content edits and content restores return the same not-found result.
+This applies to legacy fixed-workspace HTTP and local MCP content access as well as scoped HTTP,
+so changing transports cannot bypass archive. Creating below an effectively archived parent
+returns the existing parent-not-found result. Evaluate ancestry, visibility, and returned data
+in the same committed view for each read. The search projection can retain indexed revisions
+while their branches are hidden. Continuation pages remain live.
+
+Scoped, owner-authorized recovery discovery and reads include archived Articles. They expose
+the current parent, explicit status, effective status, and structure version so callers can
+identify the ancestor that needs to be restored. For example, with active `A → B → C` in
+parent-to-child order, archive `C` and then `A`. Restore `A` to reveal `A` and `B`. `C`
+remains archived and can now be restored separately.
+
+### Typed relations
+
+All three types connect two distinct effectively active Articles in one workspace at creation.
+Type and endpoints are fixed for the life of a relation ID. A removed edge has no effect on
+uniqueness or traversal. A later create of the same edge receives a fresh ID.
+
+| Type | Meaning and direction | Duplicate live edge | Cycles |
+| --- | --- | --- | --- |
+| `relates_to` | Symmetric. List once per endpoint with undirected orientation. Store endpoints in ascending canonical UUID order. | Either endpoint order | Allowed |
+| `depends_on` | Source depends on target. Outgoing at source, incoming at target. | Same ordered pair | Forbidden along `depends_on` edges |
+| `supersedes` | Source replaces target. Outgoing at source, incoming at target. Relation creates no status transition. | Same ordered pair | Forbidden along `supersedes` edges |
+
+Unsupported types and self-links are validation errors (400). Duplicates and directed cycles
+are relation conflicts (409). The same pair can use different types. Mixed-type paths do not
+count toward a directed cycle. Check reachability from target to source against all live edges
+of that type in the workspace, including retained edges hidden by archive. Bounded public
+relation pages do not bound this check.
+
+Archive leaves relation IDs and provenance intact, and ordinary relation lists omit links whose
+other endpoint is effectively archived. A listing for an effectively archived subject returns
+not found. Create and first removal check eligibility under the write guard before committing.
+Creation and removal provenance use the trusted actor and server UTC time. Endpoint revision
+and structure versions play no part in relation writes. Remove by exact ID and record removal
+once. Repeating removal of that scoped ID succeeds as a no-op even if an endpoint was
+subsequently archived. Missing and foreign relation IDs both return not found. Repeating create
+while the equivalent edge is live returns a duplicate conflict. After removal, create is a
+fresh operation, so a client recovering from an uncertain create should first check the
+relation list.
