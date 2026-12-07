@@ -22,6 +22,51 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.ArticleStructureChange", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("NodeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PreviousParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PreviousVersion")
+                        .HasColumnType("integer");
+
+                    b.HasKey("WorkspaceId", "NodeId", "Version");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("WorkspaceId", "ParentId");
+
+                    b.HasIndex("WorkspaceId", "PreviousParentId");
+
+                    b.ToTable("ArticleStructureChanges", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ArticleStructureChanges_VersionSequence", "\"PreviousVersion\" >= 1 AND \"Version\" = \"PreviousVersion\" + 1");
+                        });
+                });
+
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeNode", b =>
                 {
                     b.Property<Guid>("Id")
@@ -36,6 +81,9 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                     b.Property<Guid?>("CurrentRevisionId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("InitialParentId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("ParentId")
                         .HasColumnType("uuid");
 
@@ -43,6 +91,11 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<int>("StructureVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -65,6 +118,8 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                     b.ToTable("KnowledgeNodes", null, t =>
                         {
                             t.HasCheckConstraint("CK_KnowledgeNodes_ParentIsNotSelf", "\"ParentId\" IS NULL OR \"ParentId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_KnowledgeNodes_StructureVersionIsPositive", "\"StructureVersion\" >= 1");
                         });
                 });
 
@@ -175,6 +230,34 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                     b.HasIndex("CreatedBy");
 
                     b.ToTable("Workspaces", (string)null);
+                });
+
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.ArticleStructureChange", b =>
+                {
+                    b.HasOne("Knowledge.Server.Workspaces.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "NodeId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ParentId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "PreviousParentId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeNode", b =>

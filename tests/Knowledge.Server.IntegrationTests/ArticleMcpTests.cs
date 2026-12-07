@@ -239,7 +239,8 @@ public sealed class ArticleMcpTests
         Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
         Assert.Equal(properties, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal(required, schema.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
-        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "type", "workspaceId"],
+        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "status", "structureVersion",
+                      "type", "workspaceId"],
             tool.ProtocolTool.OutputSchema!.Value.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
     }
 

@@ -12,6 +12,10 @@ public sealed record Article(
     public Guid WorkspaceId { get; init; }
 
     public Guid? ParentId { get; init; }
+
+    public KnowledgeNodeStatus Status { get; init; }
+
+    public int StructureVersion { get; init; }
 }
 
 public sealed record ArticleRevision(

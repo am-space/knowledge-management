@@ -132,7 +132,8 @@ sensitive-data logging is disabled, and its save-failure and query-iteration-fai
 suppressed because they include raw provider exceptions even when parameter logging is disabled.
 SQL command diagnostics retain parameter placeholders; the API middleware supplies the safe
 correlated error event. The generic `500` body contains only `type`, `title`, `status`, and `traceId`.
-Other problem bodies add only the documented validation fields or current revision version.
+Other problem bodies add only the documented validation fields, current revision version, or
+current structure version.
 
 These guarantees cover the shipped Article and workspace request paths. Hosted authentication,
 future request/body logging, and additional diagnostics require their own privacy review before
@@ -252,8 +253,8 @@ Listing without `parentId` returns roots only. A canonical UUID selects that Art
 children, not all descendants. Empty, repeated, malformed, and literal `null` query values are
 validation errors; root selection is expressed by omission. Parent existence and suitability are
 checked in the authorized workspace before returning children, so an absent parent gives `404`,
-while an existing parent with no children gives a successful empty page. No ancestor endpoint,
-recursive subtree response, move, or archive operation is introduced.
+while an existing parent with no children gives a successful empty page. For ancestors and
+moves, use the [Article hierarchy routes](#move-and-hierarchy).
 
 An Article summary page has this shape:
 
@@ -319,8 +320,8 @@ transaction; database constraints reinforce same-workspace parenting and prohibi
 
 The server generates the new node ID. The domain also rejects `parentId == id`, including non-HTTP
 construction, as a validation failure. Creation cannot introduce a hierarchy cycle: its only edge
-points from a new node to an existing node, and no operation changes an existing parent. Integrity
-tests must still cover self-parenting and the cross-workspace parent constraint on both providers.
+points from a new node to an existing node. Integrity tests cover self-parenting and the
+cross-workspace parent constraint on both providers.
 
 Parent assignment, the node, revision 1, and the current-revision pointer commit atomically.
 `ParentId` is immutable creation metadata in Milestone 2, attributed to the node's existing
@@ -444,12 +445,12 @@ upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).
 
 ## Article structure and relation contracts
 
-[ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the behavior to implement for
-move, archive/restore, and relation operations. The
+[ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the behavior for move,
+archive/restore, and relation operations. The
 [compatibility and acceptance matrix](testing.md#article-structure-and-relation-acceptance-matrix)
-applies to SQLite and PostgreSQL. As each operation ships, its delivery adds the scoped HTTP
-representation, route, and error types. MCP adapters use the same application results and
-trusted workspace boundary.
+applies to SQLite and PostgreSQL. The move and context routes are available through scoped HTTP.
+Archive/restore and relation operations below describe the agreed behavior for their delivery
+issues.
 
 ### Versions, provenance, and transaction boundaries
 
@@ -497,6 +498,39 @@ and a non-null destination must be effectively active. A self-parent request is 
 error (HTTP 400). Moving beneath a descendant is a hierarchy conflict (409). Check the full
 destination ancestry under the write guard. Moving an Article preserves its identity, content,
 and the parent links of its descendants. Context and navigation use the committed live path.
+
+| Scoped route | Input | Success |
+| --- | --- | --- |
+| `GET /api/workspaces/{workspaceId}/articles/{id}/context` | None | `200` with `article`, `ancestors`, and `hasMoreAncestors` |
+| `PUT /api/workspaces/{workspaceId}/articles/{id}/parent` | Required `parentId` (UUID or explicit null to move to root) and `expectedStructureVersion` (positive integer) | `200` with the Article's structural fields |
+
+Both use owner-authorized workspace selection. In the context response, `article` has the same
+fields as the move response: `id`, `workspaceId`, `parentId`, `status`, and `structureVersion`.
+`status` is the Article's explicit lowercase status. Scoped Article create, read, and content
+update responses also contain `status` and `structureVersion`. Their revision token and revision
+content have the same meaning as before. Legacy fixed-workspace HTTP responses keep their original
+shape.
+
+`ancestors` excludes the subject. Each entry has `id`, `parentId`, and `title` from its committed
+current revision, all within `article.workspaceId`. A root yields an empty array and
+`hasMoreAncestors: false`. For deeper Articles the closest 100 ancestors are returned, ordered
+from farthest returned ancestor to direct parent. When `hasMoreAncestors` is true, request context
+for the first returned ancestor to continue toward the root. Each request reads one
+committed view. Missing, foreign, or effectively archived subjects all return
+`404 article-not-found`. The future `get_context` MCP tool can use this application result
+with the workspace bound by its host.
+
+| Move result | HTTP status and problem type |
+| --- | --- |
+| Invalid ID, omitted/malformed parent, missing or non-positive version, or self-parent | `400 urn:knowledge:problem:validation` |
+| Subject or destination absent, foreign, or unsupported | `404 urn:knowledge:problem:article-not-found` |
+| Stale structure version | `409 urn:knowledge:problem:structure-conflict`, with `currentStructureVersion` |
+| Effectively archived subject or destination | `409 urn:knowledge:problem:article-archived` |
+| Destination underneath the subject | `409 urn:knowledge:problem:hierarchy-conflict` |
+
+After a successful move, refresh the affected parent or root lists and any displayed ancestor
+path. Existing page cursors still represent live lists, so a change can move an item across a
+cursor boundary.
 
 ### Archive and restore
 

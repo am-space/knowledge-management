@@ -50,7 +50,8 @@ public sealed partial class ArticleEndpointTests
         var childId = child.RootElement.GetProperty("id").GetGuid();
         var childPath = $"{path}/{childId:D}";
         Assert.Equal(childPath, childCreate.Headers.Location?.OriginalString);
-        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "type", "workspaceId"],
+        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "status", "structureVersion",
+                      "type", "workspaceId"],
             child.RootElement.EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal(workspaceId, child.RootElement.GetProperty("workspaceId").GetGuid());
         Assert.Equal(parentId, child.RootElement.GetProperty("parentId").GetGuid());
@@ -194,8 +195,11 @@ public sealed partial class ArticleEndpointTests
                 await client.GetAsync($"{path}?pageSize=1&cursor={cursor}"),
                 await client.GetAsync($"{path}?parentId={articleId:D}"),
                 await client.GetAsync($"{path}/{articleId:D}"),
+                await client.GetAsync($"{path}/{articleId:D}/context"),
                 await client.PostAsJsonAsync(path, create),
                 await client.PutAsJsonAsync($"{path}/{articleId:D}", update),
+                await client.PutAsJsonAsync($"{path}/{articleId:D}/parent",
+                    new { parentId = (Guid?)null, expectedStructureVersion = 1 }),
             })
             {
                 var problem = await AssertProblemAsync(response, HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
@@ -642,6 +646,7 @@ public sealed partial class ArticleEndpointTests
         {
             "urn:knowledge:problem:validation" => ["errors", "status", "title", "traceId", "type"],
             "urn:knowledge:problem:revision-conflict" => ["currentRevisionVersion", "status", "title", "traceId", "type"],
+            "urn:knowledge:problem:structure-conflict" => ["currentStructureVersion", "status", "title", "traceId", "type"],
             _ => ["status", "title", "traceId", "type"],
         };
         Assert.Equal(allowedFields,

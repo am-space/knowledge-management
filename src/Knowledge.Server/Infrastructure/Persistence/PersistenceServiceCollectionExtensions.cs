@@ -42,6 +42,7 @@ public static class PersistenceServiceCollectionExtensions
                 : serviceProvider.GetRequiredService<PostgreSqlKnowledgeDbContext>();
         });
         services.AddScoped<ArticleService>();
+        services.AddScoped<ArticleHierarchyService>();
         services.AddScoped<ArticleSearchService>();
         services.AddScoped<WorkspaceService>();
         services.AddSingleton(TimeProvider.System);

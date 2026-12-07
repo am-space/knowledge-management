@@ -17,6 +17,51 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.11");
 
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.ArticleStructureChange", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("NodeId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PreviousParentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PreviousVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "NodeId", "Version");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("WorkspaceId", "ParentId");
+
+                    b.HasIndex("WorkspaceId", "PreviousParentId");
+
+                    b.ToTable("ArticleStructureChanges", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ArticleStructureChanges_VersionSequence", "\"PreviousVersion\" >= 1 AND \"Version\" = \"PreviousVersion\" + 1");
+                        });
+                });
+
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeNode", b =>
                 {
                     b.Property<Guid>("Id")
@@ -31,6 +76,9 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
                     b.Property<Guid?>("CurrentRevisionId")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("InitialParentId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("ParentId")
                         .HasColumnType("TEXT");
 
@@ -38,6 +86,11 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("StructureVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -60,6 +113,8 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
                     b.ToTable("KnowledgeNodes", null, t =>
                         {
                             t.HasCheckConstraint("CK_KnowledgeNodes_ParentIsNotSelf", "\"ParentId\" IS NULL OR \"ParentId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_KnowledgeNodes_StructureVersionIsPositive", "\"StructureVersion\" >= 1");
                         });
                 });
 
@@ -170,6 +225,34 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
                     b.HasIndex("CreatedBy");
 
                     b.ToTable("Workspaces", (string)null);
+                });
+
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.ArticleStructureChange", b =>
+                {
+                    b.HasOne("Knowledge.Server.Workspaces.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "NodeId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ParentId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "PreviousParentId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeNode", b =>

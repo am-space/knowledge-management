@@ -125,23 +125,21 @@ public sealed class KnowledgeMigrationTests
         var workspace = new Workspace(LocalWorkspaceContext.PersonalWorkspaceId, "Personal", owner.Id, now);
         var otherWorkspace = new Workspace(Guid.NewGuid(), "Other", owner.Id, now);
         var membership = new Membership(workspace.Id, owner.Id, MembershipRole.Owner, now);
-        var node = KnowledgeNode.CreateArticle(
-            Guid.NewGuid(),
-            workspace.Id,
-            Guid.NewGuid(),
-            "First article",
-            "# First article\r\n\r\nExact Markdown.  \r\n",
-            owner.Id,
-            now);
-
-        context.AddRange(owner, workspace, otherWorkspace, membership, node);
+        context.AddRange(owner, workspace, otherWorkspace, membership);
         await context.SaveChangesAsync();
-        var trusted = new TrustedContext(workspace.Id, owner.Id);
-        var articles = new ArticleService(context, trusted, TimeProvider.System);
-        var initial = Assert.IsType<Article>((await articles.GetAsync(node.Id)).Article);
-        Assert.Equal(ArticleResultStatus.Updated,
-            (await articles.UpdateAsync(node.Id, 1, "Edited article", "# Revised\n\nMore Markdown.  \n")).Status);
-        var beforeUpgrade = Assert.IsType<Article>((await articles.GetAsync(node.Id)).Article);
+        var nodeId = Guid.NewGuid();
+        var initial = new ArticleRevision(Guid.NewGuid(), 1, "First article",
+            "# First article\r\n\r\nExact Markdown.  \r\n", now, owner.Id);
+        var beforeUpgrade = new ArticleRevision(Guid.NewGuid(), 2, "Edited article",
+            "# Revised\n\nMore Markdown.  \n", now, owner.Id);
+        await SeedBeforeHierarchyAsync(context, workspace.Id, nodeId, null, initial, beforeUpgrade);
+
+        var articleSearch = context.Database.GetMigrations()
+            .Single(name => name.EndsWith("_ArticleSearch", StringComparison.Ordinal));
+        await context.Database.MigrateAsync(articleSearch);
+        var childId = Guid.NewGuid();
+        var childRevision = new ArticleRevision(Guid.NewGuid(), 1, "Nested Article", "", now, owner.Id);
+        await SeedBeforeHierarchyAsync(context, workspace.Id, childId, nodeId, childRevision);
 
         await context.Database.MigrateAsync();
         Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync());
@@ -152,10 +150,20 @@ public sealed class KnowledgeMigrationTests
 
         var storedNode = await context.KnowledgeNodes
             .Include(candidate => candidate.CurrentRevision)
-            .SingleAsync(candidate => candidate.Id == node.Id);
+            .SingleAsync(candidate => candidate.Id == nodeId);
         Assert.Equal(2, storedNode.CurrentRevision?.Version);
-        Assert.Equal(beforeUpgrade.CurrentRevision.Id, storedNode.CurrentRevisionId);
+        Assert.Equal(beforeUpgrade.Id, storedNode.CurrentRevisionId);
+        Assert.Null(storedNode.InitialParentId);
+        Assert.Equal(1, storedNode.StructureVersion);
+        var nested = await context.KnowledgeNodes.SingleAsync(candidate => candidate.Id == childId);
+        Assert.Equal(nodeId, nested.InitialParentId);
+        Assert.Equal(nodeId, nested.ParentId);
+        Assert.Equal(1, nested.StructureVersion);
+        Assert.Equal(childRevision.Id, nested.CurrentRevisionId);
+        Assert.Empty(await context.ArticleStructureChanges.ToListAsync());
 
+        var trusted = new TrustedContext(workspace.Id, owner.Id);
+        var articles = new ArticleService(context, trusted, TimeProvider.System);
         var workspaces = new WorkspaceService(context, trusted, TimeProvider.System);
         var scope = Assert.IsType<AuthorizedWorkspaceContext>(await workspaces.AuthorizeSelectionAsync(workspace.Id));
         Assert.Equal(owner.Id, scope.ActorId);
@@ -165,39 +173,39 @@ public sealed class KnowledgeMigrationTests
         var articlePage = (await articles.ListAsync(scope)).Page!;
         Assert.Null(articlePage.NextCursor);
         var root = Assert.Single(articlePage.Items);
-        Assert.Equal(node.Id, root.Id);
+        Assert.Equal(nodeId, root.Id);
         Assert.Equal(workspace.Id, root.WorkspaceId);
         Assert.Null(root.ParentId);
         Assert.Equal(now, root.CreatedAt);
-        Assert.Equal(beforeUpgrade.CurrentRevision.Title, root.Title);
-        Assert.Equal(beforeUpgrade.CurrentRevision.Version, root.CurrentRevisionVersion);
-        Assert.Equal(beforeUpgrade.CurrentRevision.Id, root.CurrentRevisionId);
-        Assert.False(root.HasChildren);
-        Assert.Equal(beforeUpgrade, (await articles.GetAsync(scope, node.Id)).Article);
-        Assert.Equal(beforeUpgrade, (await articles.GetAsync(node.Id)).Article);
+        Assert.Equal(beforeUpgrade.Title, root.Title);
+        Assert.Equal(beforeUpgrade.Version, root.CurrentRevisionVersion);
+        Assert.Equal(beforeUpgrade.Id, root.CurrentRevisionId);
+        Assert.True(root.HasChildren);
+        Assert.Equal(beforeUpgrade, (await articles.GetAsync(scope, nodeId)).Article!.CurrentRevision);
+        Assert.Equal(beforeUpgrade, (await articles.GetAsync(nodeId)).Article!.CurrentRevision);
         var history = await context.KnowledgeRevisions.AsNoTracking()
-            .Where(revision => revision.WorkspaceId == workspace.Id && revision.NodeId == node.Id)
+            .Where(revision => revision.WorkspaceId == workspace.Id && revision.NodeId == nodeId)
             .OrderBy(revision => revision.Version)
             .Select(revision => new ArticleRevision(revision.Id, revision.Version, revision.Title,
                 revision.ContentMarkdown, revision.CreatedAt, revision.CreatedBy))
             .ToListAsync();
-        Assert.Equal([initial.CurrentRevision, beforeUpgrade.CurrentRevision], history);
+        Assert.Equal([initial, beforeUpgrade], history);
 
         var search = new ArticleSearchService(context);
         var hit = Assert.Single((await search.SearchAsync(scope, "more markdown")).Page!.Items);
-        Assert.Equal(node.Id, hit.Id);
-        Assert.Equal(beforeUpgrade.CurrentRevision.Id, hit.RevisionId);
+        Assert.Equal(nodeId, hit.Id);
+        Assert.Equal(beforeUpgrade.Id, hit.RevisionId);
         Assert.Contains("More Markdown", hit.Excerpt, StringComparison.Ordinal);
         Assert.Empty((await search.SearchAsync(scope, "exact markdown")).Page!.Items);
 
         await using (var transaction = await context.Database.BeginTransactionAsync())
         {
             await context.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = {initial.CurrentRevision.Id}
-                WHERE "WorkspaceId" = {workspace.Id} AND "Id" = {node.Id}
+                UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = {initial.Id}
+                WHERE "WorkspaceId" = {workspace.Id} AND "Id" = {nodeId}
                 """);
             var previousHit = Assert.Single((await search.SearchAsync(scope, "exact markdown")).Page!.Items);
-            Assert.Equal(initial.CurrentRevision.Id, previousHit.RevisionId);
+            Assert.Equal(initial.Id, previousHit.RevisionId);
             Assert.Empty((await search.SearchAsync(scope, "more markdown")).Page!.Items);
             await transaction.RollbackAsync();
         }
@@ -209,12 +217,12 @@ public sealed class KnowledgeMigrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
         context.ChangeTracker.Clear();
 
-        var nextVersion = beforeUpgrade.CurrentRevision.Version + 1;
+        var nextVersion = beforeUpgrade.Version + 1;
         var crossWorkspaceRevision = await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($$"""
             INSERT INTO "KnowledgeRevisions"
                 ("Id", "WorkspaceId", "NodeId", "Version", "Title", "ContentMarkdown", "CreatedAt", "CreatedBy")
             VALUES
-                ({{Guid.NewGuid()}}, {{otherWorkspace.Id}}, {{node.Id}}, {{nextVersion}}, 'Cross workspace', 'Invalid', {{now}}, {{owner.Id}})
+                ({{Guid.NewGuid()}}, {{otherWorkspace.Id}}, {{nodeId}}, {{nextVersion}}, 'Cross workspace', 'Invalid', {{now}}, {{owner.Id}})
             """));
         if (context.Database.IsSqlite())
         {
@@ -236,10 +244,10 @@ public sealed class KnowledgeMigrationTests
         await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($$"""
             UPDATE "KnowledgeNodes"
             SET "CurrentRevisionId" = {{foreignNode.CurrentRevisionId}}
-            WHERE "Id" = {{node.Id}} AND "WorkspaceId" = {{workspace.Id}}
+            WHERE "Id" = {{nodeId}} AND "WorkspaceId" = {{workspace.Id}}
             """));
-        Assert.Equal(beforeUpgrade.CurrentRevision.Id, await context.KnowledgeNodes
-            .Where(candidate => candidate.Id == node.Id && candidate.WorkspaceId == workspace.Id)
+        Assert.Equal(beforeUpgrade.Id, await context.KnowledgeNodes
+            .Where(candidate => candidate.Id == nodeId && candidate.WorkspaceId == workspace.Id)
             .Select(candidate => candidate.CurrentRevisionId)
             .SingleAsync());
 
@@ -256,7 +264,7 @@ public sealed class KnowledgeMigrationTests
 
         await Assert.ThrowsAnyAsync<DbException>(() => context.Database.ExecuteSqlInterpolatedAsync($$"""
             UPDATE "KnowledgeNodes"
-            SET "CurrentRevisionId" = {{node.CurrentRevisionId}}
+            SET "CurrentRevisionId" = {{beforeUpgrade.Id}}
             WHERE "Id" = {{otherNode.Id}}
             """));
 
@@ -270,6 +278,32 @@ public sealed class KnowledgeMigrationTests
             .Where(candidate => candidate.WorkspaceId == workspace.Id && candidate.Id == otherNode.Id)
             .Select(candidate => candidate.ParentId)
             .SingleAsync());
+    }
+
+    private static async Task SeedBeforeHierarchyAsync(
+        KnowledgeDbContext context, Guid workspaceId, Guid nodeId, Guid? parentId, params ArticleRevision[] revisions)
+    {
+        var first = revisions[0];
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "KnowledgeNodes" ("Id", "WorkspaceId", "ParentId", "Type", "Status", "CreatedAt", "CreatedBy")
+            VALUES ({nodeId}, {workspaceId}, {parentId}, 'Article', 'Active', {first.CreatedAt}, {first.CreatedBy})
+            """);
+        foreach (var revision in revisions)
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "KnowledgeRevisions"
+                    ("Id", "WorkspaceId", "NodeId", "Version", "Title", "ContentMarkdown", "CreatedAt", "CreatedBy")
+                VALUES ({revision.Id}, {workspaceId}, {nodeId}, {revision.Version}, {revision.Title},
+                    {revision.ContentMarkdown}, {revision.CreatedAt}, {revision.CreatedBy})
+                """);
+        }
+
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = {revisions[^1].Id}
+            WHERE "WorkspaceId" = {workspaceId} AND "Id" = {nodeId}
+            """);
+        await transaction.CommitAsync();
     }
 
     private sealed record TrustedContext(Guid WorkspaceId, Guid ActorId) : IWorkspaceContext, ITrustedActorContext

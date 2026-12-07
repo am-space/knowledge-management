@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Knowledge.Server.IntegrationTests;
 
-public sealed class ArticleServiceTests
+public sealed partial class ArticleServiceTests
 {
     [Theory]
     [InlineData(PersistenceProvider.Sqlite)]
@@ -300,7 +300,7 @@ public sealed class ArticleServiceTests
         var created = await initialService.CreateAsync("Article", "Initial");
         database.Context.ChangeTracker.Clear();
 
-        var gate = new ConcurrentReadGate();
+        var gate = new ConcurrentConnectionGate();
         await using var firstContext = database.CreateContext(gate);
         await using var secondContext = database.CreateContext(gate);
         var firstService = new ArticleService(
@@ -433,30 +433,24 @@ public sealed class ArticleServiceTests
         public void Advance(TimeSpan duration) => utcNow += duration;
     }
 
-    private sealed class ConcurrentReadGate : DbCommandInterceptor
+    private sealed class ConcurrentConnectionGate : DbConnectionInterceptor
     {
-        private readonly TaskCompletionSource _bothReadersArrived = new(
+        private readonly TaskCompletionSource _bothWritersArrived = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _readerCount;
+        private int _writerCount;
 
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
+        public override async ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection,
+            ConnectionEventData eventData,
+            InterceptionResult result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) &&
-                command.CommandText.Contains("KnowledgeNodes", StringComparison.Ordinal) &&
-                Interlocked.Increment(ref _readerCount) <= 2)
+            if (Interlocked.Increment(ref _writerCount) == 2)
             {
-                if (Volatile.Read(ref _readerCount) == 2)
-                {
-                    _bothReadersArrived.TrySetResult();
-                }
-
-                await _bothReadersArrived.Task.WaitAsync(cancellationToken);
+                _bothWritersArrived.TrySetResult();
             }
 
+            await _bothWritersArrived.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
             return result;
         }
     }
