@@ -33,10 +33,11 @@ internal static class ArticleRelationQueries
     {
         // Read selection and visibility in the same statement so an empty page can be
         // distinguished from a hidden subject even during an archive or restore.
-        const string sql = $$"""
+        var activePath = ArticleHierarchyQueries.ActivePath(dbContext);
+        var sql = $$"""
             WITH subject AS (
                 SELECT n."Id" FROM "KnowledgeNodes" AS n
-                WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND {{ArticleHierarchyQueries.ActivePath}}
+                WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND {{activePath}}
             ),
             adjacent AS (
                 SELECT r.*, r."TargetNodeId" AS "OtherNodeId"
@@ -53,7 +54,7 @@ internal static class ArticleRelationQueries
                 SELECT r."Id", r."SourceNodeId", r."TargetNodeId", r."Type", r."CreatedAt", r."CreatedBy"
                 FROM adjacent AS r
                 JOIN "KnowledgeNodes" AS n ON n."WorkspaceId" = r."WorkspaceId" AND n."Id" = r."OtherNodeId"
-                WHERE EXISTS (SELECT 1 FROM subject) AND {{ArticleHierarchyQueries.ActivePath}}
+                WHERE EXISTS (SELECT 1 FROM subject) AND {{activePath}}
                 ORDER BY r."CreatedAt", r."Id"
                 LIMIT {4}
             )

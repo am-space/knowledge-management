@@ -9,6 +9,37 @@ namespace Knowledge.Server.IntegrationTests;
 
 public sealed partial class ArticleServiceTests
 {
+    [Fact]
+    public async Task Relations_SqlitePageSeeksEachAncestorByIdBeforeAnalyze()
+    {
+        await using var database = await TestDatabase.CreateAsync(PersistenceProvider.Sqlite);
+        var db = database.Context;
+        var (ownerId, workspaceId, _) = await SeedWorkspacesAsync(db);
+        var workspace = await AuthorizeHierarchyAsync(db, ownerId, workspaceId);
+        var articles = new ArticleService(db, workspace, TimeProvider.System);
+        var root = (await articles.CreateAsync("Root", "")).Article!;
+        var source = (await articles.CreateAsync(workspace, "Source", "", root.Id)).Article!;
+        var target = (await articles.CreateAsync(workspace, "Target", "", root.Id)).Article!;
+        var relation = await new ArticleRelationService(db, TimeProvider.System)
+            .CreateAsync(workspace, source.Id, target.Id, "relates_to", default);
+        Assert.Equal(ArticleRelationResultStatus.Success, relation.Status);
+
+        var capture = new ExplainRelationPage();
+        await using var reader = database.CreateContext(capture);
+        var page = await new ArticleRelationService(reader, TimeProvider.System)
+            .ListAsync(workspace, source.Id, 50, null, default);
+        Assert.Equal(relation.Relation!.Id, Assert.Single(page.Page!.Items).Id);
+
+        var ancestorSteps = capture.Details.Where(detail =>
+            detail.StartsWith("SEARCH parent ", StringComparison.Ordinal) ||
+            detail.StartsWith("SCAN parent", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(ancestorSteps);
+        Assert.All(ancestorSteps, step =>
+            Assert.True(step.StartsWith("SEARCH parent ", StringComparison.Ordinal) &&
+                step.Contains("(WorkspaceId=? AND Id=?)", StringComparison.Ordinal),
+                $"Expected a parent lookup by workspace and ID. SQLite used {step}"));
+    }
+
     [Theory]
     [InlineData(PersistenceProvider.Sqlite)]
     [InlineData(PersistenceProvider.PostgreSql)]
@@ -249,6 +280,36 @@ public sealed partial class ArticleServiceTests
                 VALUES ({Guid.NewGuid()}, {workspaceId}, {source}, {target}, {type}, {DateTimeOffset.UtcNow},
                         {ownerId}, {removedBy})
                 """);
+    }
+
+    private sealed class ExplainRelationPage : DbCommandInterceptor
+    {
+        public List<string> Details { get; } = [];
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            // Explain the real service command, with the same bindings and fresh migration schema.
+            await using var explain = command.Connection!.CreateCommand();
+            explain.CommandText = "EXPLAIN QUERY PLAN " + command.CommandText;
+            foreach (DbParameter bound in command.Parameters)
+            {
+                var parameter = explain.CreateParameter();
+                parameter.ParameterName = bound.ParameterName;
+                parameter.DbType = bound.DbType;
+                parameter.Value = bound.Value;
+                explain.Parameters.Add(parameter);
+            }
+
+            await using var plan = await explain.ExecuteReaderAsync(cancellationToken);
+            while (await plan.ReadAsync(cancellationToken))
+            {
+                Details.Add(plan.GetString(3));
+            }
+
+            return result;
+        }
     }
 
     private sealed class InterruptRelationCommit(CancellationTokenSource cancellation) : SaveChangesInterceptor

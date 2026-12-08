@@ -72,6 +72,7 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Both commit orders for archive versus edits or child creation, competing moves, and cancellation | `ArticleServiceTests.Archive_*` on both providers |
 | Relation HTTP creation, removal, directions, pagination, archive visibility, validation, and workspace authorization | `ArticleEndpointTests.RelationRoutes_*` and scoped authorization tests on both providers |
 | Typed cycle traversal, archive and restore, repeat removal, concurrent creates and archive, rollback, and database constraints | `ArticleServiceTests.Relations_*` on both providers |
+| SQLite relation-page ancestry seeks by workspace and parent ID on a freshly migrated database before `ANALYZE` | `ArticleServiceTests.Relations_SqlitePageSeeksEachAncestorByIdBeforeAnalyze` |
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
 | MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, archive visibility, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
 | MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
