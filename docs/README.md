@@ -12,6 +12,7 @@ material.
 | [`knowledge-contracts.md`](knowledge-contracts.md) | Knowledge application inputs, results, HTTP shapes, and errors |
 | [`mcp.md`](mcp.md) | Local MCP client setup, trusted workspace selection, and Article tool schemas |
 | [`local-mode.md`](local-mode.md) | SQLite local profile, capabilities, and limitations |
+| [`workspace-portability.md`](workspace-portability.md) | Workspace export procedure, versioned JSON format, and import conflict rules |
 | [`frontend.md`](frontend.md) | React and Material UI client direction |
 | [`testing.md`](testing.md) | Executable coverage, verification commands, and remaining test boundaries |
 | [`work-tracking.md`](work-tracking.md) | Milestone organization, parent outcome decomposition, delivery issues, and plan lifecycle |
@@ -26,6 +27,7 @@ material.
 - [`ADR-0006`](adr/0006-local-mcp-streamable-http.md) — loopback MCP and host-selected workspace scope
 - [`ADR-0007`](adr/0007-transactional-current-article-search.md) — transactional search of current Article revisions
 - [`ADR-0008`](adr/0008-article-structure-and-relation-audit.md) — Article structure versions, archive visibility, and relation audit
+- [`ADR-0009`](adr/0009-versioned-workspace-portability.md) — versioned workspace export and import identity rules
 
 Start new decisions from [`adr/template.md`](adr/template.md).
 

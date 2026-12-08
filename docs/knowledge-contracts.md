@@ -5,6 +5,8 @@ This page defines the legacy Article API and the
 owner-authorized selection, and scoped Article discovery and editing. The web client uses these
 scoped routes for [workspace selection and Article navigation](frontend.md#workspace-selection-and-article-navigation).
 The [local MCP contract](mcp.md) exposes the same Article create, read, and update use cases to agents.
+The owner-authorized `GET /api/workspaces/{workspaceId}/export` route downloads the
+[versioned workspace portability document](workspace-portability.md).
 
 ## Trusted workspace context
 

@@ -65,6 +65,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Workspace and Article navigation races, draft safety, continuation retry, and unavailable storage | `src/Knowledge.Web/src/App.test.tsx` |
 | Owner-authorized workspace create/list/get/rename, pagination ties, Viewer/Editor denial, request selection, rollback, and cancellation on both providers | `WorkspaceServiceTests` |
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
+| Workspace export preserves hierarchy, explicit status, exact revisions, current pointers, structure audit, and live and removed relations, with workspace isolation and a consistent view across an overlapping edit | `WorkspaceServiceTests.Export_*` on SQLite and PostgreSQL |
+| Workspace export download headers, versioned JSON, exact Markdown decoding, malformed IDs and denied workspace selection | `WorkspaceEndpointTests` |
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
 | Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
 | Scoped ancestor paths, audited moves including moves to root, token conflicts, unavailable destinations, and rollback on audit failure | `ArticleEndpointTests.HierarchyRoutes_MoveAuditAndContextFollowTheAuthorizedWorkspace` on both providers |

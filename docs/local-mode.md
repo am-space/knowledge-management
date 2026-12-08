@@ -41,6 +41,8 @@ shown in `.env.example`.
   [scoped HTTP API](knowledge-contracts.md#article-revision-history).
 - Connect an MCP client to create, read, edit, and search Articles, explore ancestor context
   and revision history, and create and list typed relations.
+- Download an owned workspace, including archived Articles and history, using the
+  [workspace export API](workspace-portability.md#download-a-workspace).
 
 Start the web client separately with `npm run dev --prefix src/Knowledge.Web`. The tree discovers
 saved Articles from the selected workspace on the server. See [local MCP](mcp.md) to enable the
