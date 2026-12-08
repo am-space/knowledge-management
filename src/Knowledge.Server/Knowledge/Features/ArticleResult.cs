@@ -8,6 +8,7 @@ public enum ArticleResultStatus
     ValidationFailed,
     NotFound,
     RevisionConflict,
+    RevisionNotFound,
 }
 
 public sealed record ArticleResult(
@@ -19,4 +20,9 @@ public sealed record ArticleResult(
 public sealed record ArticlePageResult(
     ArticleResultStatus Status,
     ArticlePage? Page = null,
+    IReadOnlyDictionary<string, string[]>? Errors = null);
+
+public sealed record ArticleRevisionPageResult(
+    ArticleResultStatus Status,
+    ArticleRevisionPage? Page = null,
     IReadOnlyDictionary<string, string[]>? Errors = null);

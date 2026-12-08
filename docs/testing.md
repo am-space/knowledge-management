@@ -55,6 +55,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Upgrades from the Milestone 1 schema preserve owner selection, root discovery, node and revision IDs, provenance, exact Markdown, revision history, and the current pointer, with no pending model changes | `KnowledgeMigrationTests` on both providers |
 | Search migration indexes pre-existing current content and excludes superseded revisions | `KnowledgeMigrationTests` on both providers |
 | Scoped search for title and Markdown terms, excerpts, stable pagination, exact revision reads after edits, archive filtering, empty matches, and workspace isolation | `ArticleEndpointTests` on both providers |
+| Scoped history pages in descending version order, exact revision bodies, version-checked restore, refreshed search projection, unavailable revisions, and workspace/archive isolation | `ArticleEndpointTests.RevisionRoutes_*` on both providers |
+| Restore attributes the new revision to the restoring actor, competes with edits under the same version check, and rolls back an append when the current-pointer write fails | `ArticleServiceTests.RevisionRestore_*` on both providers |
 | Article search across content that exceeds PostgreSQL's native vector size | `ArticleEndpointTests` on PostgreSQL |
 | Search dialog states, continuation retry, ignored late responses, and draft safety when opening a match | `src/Knowledge.Web/src/App.test.tsx` |
 | Keyboard search and open for a nested Markdown match in the active workspace, including draft confirmation and focus | `tests/Knowledge.E2E.Tests/article-search.spec.js` against SQLite |

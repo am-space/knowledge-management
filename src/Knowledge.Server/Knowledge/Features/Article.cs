@@ -26,6 +26,8 @@ public sealed record ArticleRevision(
     DateTimeOffset CreatedAt,
     Guid CreatedBy);
 
+public sealed record ArticleRevisionPage(IReadOnlyList<ArticleRevision> Items, string? NextCursor);
+
 public sealed record ArticleSummary(
     Guid Id,
     Guid WorkspaceId,
