@@ -180,21 +180,86 @@ public sealed class ArticleService(
             : new ArticleResult(ArticleResultStatus.Found, article);
     }
 
+    public async Task<ArticleRevisionPageResult> ListRevisionsAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid nodeId,
+        int pageSize = KeysetPagination.DefaultPageSize,
+        string? cursor = null,
+        CancellationToken cancellationToken = default)
+    {
+        const string operation = "article-history";
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (pageSize is < 1 or > KeysetPagination.MaximumPageSize)
+        {
+            errors["pageSize"] = ["Page size must be between 1 and 100."];
+        }
+
+        var continuation = cursor is null ? null : KeysetPagination.Decode<RevisionCursor>(cursor);
+        if (cursor is not null &&
+            (continuation is not { Version: 1, BeforeVersion: > 1 } || continuation.Operation != operation ||
+             continuation.ActorId != workspace.ActorId || continuation.WorkspaceId != workspace.WorkspaceId ||
+             continuation.NodeId != nodeId || continuation.PageSize != pageSize))
+        {
+            errors["cursor"] = ["Cursor is invalid for this Article history."];
+        }
+
+        if (errors.Count != 0)
+        {
+            return new ArticleRevisionPageResult(ArticleResultStatus.ValidationFailed, Errors: errors);
+        }
+
+        var revisions = VisibleRevisions(workspace, nodeId);
+        if (continuation is not null)
+        {
+            revisions = revisions.Where(revision => revision.Version < continuation.BeforeVersion);
+        }
+
+        var items = await ProjectRevisions(revisions.OrderByDescending(revision => revision.Version).Take(pageSize + 1))
+            .ToListAsync(cancellationToken);
+        // Every visible Article has an immutable version 1, which qualifies even on a continuation.
+        if (items.Count == 0)
+        {
+            return new ArticleRevisionPageResult(ArticleResultStatus.NotFound);
+        }
+
+        string? nextCursor = null;
+        if (items.Count > pageSize)
+        {
+            items.RemoveAt(pageSize);
+            nextCursor = KeysetPagination.Encode(new RevisionCursor(
+                1, operation, workspace.ActorId, workspace.WorkspaceId, nodeId, pageSize, items[^1].Version));
+        }
+
+        return new ArticleRevisionPageResult(
+            ArticleResultStatus.Found, new ArticleRevisionPage(items, nextCursor));
+    }
+
     public Task<ArticleRevision?> GetRevisionAsync(
         AuthorizedWorkspaceContext workspace,
         Guid nodeId,
         Guid revisionId,
+        CancellationToken cancellationToken = default) =>
+        ProjectRevisions(VisibleRevisions(workspace, nodeId).Where(revision => revision.Id == revisionId))
+            .SingleOrDefaultAsync(cancellationToken);
+
+    public Task<ArticleResult> RestoreRevisionAsync(
+        AuthorizedWorkspaceContext workspace,
+        Guid nodeId,
+        Guid revisionId,
+        int expectedRevisionVersion,
         CancellationToken cancellationToken = default)
     {
-        var article = ActiveArticle(workspace, nodeId);
-        return dbContext.KnowledgeRevisions.AsNoTracking()
-            .Where(revision => revision.WorkspaceId == workspace.WorkspaceId &&
-                revision.NodeId == nodeId && revision.Id == revisionId &&
-                article.Any())
-            .Select(revision => new ArticleRevision(
-                revision.Id, revision.Version, revision.Title, revision.ContentMarkdown,
-                revision.CreatedAt, revision.CreatedBy))
-            .SingleOrDefaultAsync(cancellationToken);
+        if (expectedRevisionVersion < 1)
+        {
+            return Task.FromResult(new ArticleResult(ArticleResultStatus.ValidationFailed, Errors:
+                new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["expectedRevisionVersion"] = ["Expected revision version must be positive."],
+                }));
+        }
+
+        return AppendRevisionAsync(
+            workspace, nodeId, expectedRevisionVersion, title: null, contentMarkdown: null, revisionId, cancellationToken);
     }
 
     public Task<ArticleResult> UpdateAsync(
@@ -214,7 +279,7 @@ public sealed class ArticleService(
         CancellationToken cancellationToken = default) =>
         UpdateAsync((IWorkspaceContext)workspace, nodeId, expectedRevisionVersion, title, contentMarkdown, cancellationToken);
 
-    private async Task<ArticleResult> UpdateAsync(
+    private Task<ArticleResult> UpdateAsync(
         IWorkspaceContext workspace,
         Guid nodeId,
         int expectedRevisionVersion,
@@ -223,11 +288,21 @@ public sealed class ArticleService(
         CancellationToken cancellationToken)
     {
         var validation = ValidateUpdate(expectedRevisionVersion, title, contentMarkdown);
-        if (validation is not null)
-        {
-            return validation;
-        }
+        return validation is not null
+            ? Task.FromResult(validation)
+            : AppendRevisionAsync(
+                workspace, nodeId, expectedRevisionVersion, title, contentMarkdown, restoreRevisionId: null, cancellationToken);
+    }
 
+    private async Task<ArticleResult> AppendRevisionAsync(
+        IWorkspaceContext workspace,
+        Guid nodeId,
+        int expectedRevisionVersion,
+        string? title,
+        string? contentMarkdown,
+        Guid? restoreRevisionId,
+        CancellationToken cancellationToken)
+    {
         await using var transaction = await WorkspaceWriteTransaction.BeginAsync(
             dbContext, workspace.WorkspaceId, cancellationToken);
         var current = await ActiveArticle(workspace, nodeId)
@@ -246,6 +321,21 @@ public sealed class ArticleService(
         if (current is null || current.CurrentRevisionId is null)
         {
             return new ArticleResult(ArticleResultStatus.NotFound);
+        }
+
+        if (restoreRevisionId is Guid revisionId)
+        {
+            var source = await Revisions(workspace, nodeId)
+                .Where(revision => revision.Id == revisionId)
+                .Select(revision => new { revision.Title, revision.ContentMarkdown })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (source is null)
+            {
+                return new ArticleResult(ArticleResultStatus.RevisionNotFound);
+            }
+
+            title = source.Title;
+            contentMarkdown = source.ContentMarkdown;
         }
 
         if (current.Version != expectedRevisionVersion)
@@ -385,6 +475,21 @@ public sealed class ArticleService(
     private IQueryable<KnowledgeNode> ActiveArticle(IWorkspaceContext workspace, Guid nodeId) =>
         ArticleHierarchyQueries.ActiveArticle(dbContext, workspace.WorkspaceId, nodeId);
 
+    private IQueryable<KnowledgeRevision> Revisions(IWorkspaceContext workspace, Guid nodeId) =>
+        dbContext.KnowledgeRevisions.AsNoTracking()
+            .Where(revision => revision.WorkspaceId == workspace.WorkspaceId && revision.NodeId == nodeId);
+
+    private IQueryable<KnowledgeRevision> VisibleRevisions(AuthorizedWorkspaceContext workspace, Guid nodeId)
+    {
+        var article = ActiveArticle(workspace, nodeId);
+        return Revisions(workspace, nodeId).Where(_ => article.Any());
+    }
+
+    private static IQueryable<ArticleRevision> ProjectRevisions(IQueryable<KnowledgeRevision> revisions) =>
+        revisions.Select(revision => new ArticleRevision(
+            revision.Id, revision.Version, revision.Title, revision.ContentMarkdown,
+            revision.CreatedAt, revision.CreatedBy));
+
     private DateTimeOffset GetTimestamp(IWorkspaceContext workspace)
     {
         var now = timeProvider.GetUtcNow();
@@ -484,4 +589,13 @@ public sealed class ArticleService(
         int PageSize,
         DateTimeOffset CreatedAt,
         Guid Id);
+
+    private sealed record RevisionCursor(
+        int Version,
+        string Operation,
+        Guid ActorId,
+        Guid WorkspaceId,
+        Guid NodeId,
+        int PageSize,
+        int BeforeVersion);
 }

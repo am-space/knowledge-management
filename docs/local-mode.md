@@ -37,6 +37,8 @@ shown in `.env.example`.
   the browser or through HTTP.
 - Browse workspace roots and direct children, and create, reopen, edit, preview, and save Articles.
 - Preserve immutable revisions and report stale saves as conflicts.
+- List, read, and restore Article revisions through the
+  [scoped HTTP API](knowledge-contracts.md#article-revision-history).
 - Connect an MCP client to create, read, and edit Articles through the same local server.
 
 Start the web client separately with `npm run dev --prefix src/Knowledge.Web`. The tree discovers

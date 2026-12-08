@@ -250,6 +250,9 @@ Ordinary Article reads and content updates operate on effectively active Article
 committed current revision. See [archive and restore](#archive-and-restore) for visibility and
 recovery.
 
+See [Article revision history](#article-revision-history) for listing, reading, and restoring
+immutable content.
+
 Listing without `parentId` returns roots only. A canonical UUID selects that Article's direct
 children, not all descendants. Empty, repeated, malformed, and literal `null` query values are
 validation errors; root selection is expressed by omission. Parent existence and suitability are
@@ -405,12 +408,8 @@ The excerpt is title text for a full title match or a short fragment of the matc
 up to 320 characters. Render it as text. It can contain source Markdown or HTML characters. The
 title, excerpt, and revision identity come from the same commit.
 
-Use `GET /api/workspaces/{workspaceId}/articles/{id}/revisions/{revisionId}` to read the exact match
-after a subsequent edit. A successful response uses the same revision object as `currentRevision`,
-with `id`, `version`, `title`, `contentMarkdown`, `createdAt`, and `createdBy`. A missing revision
-or one outside the active Article and authorized workspace returns `404` with
-`urn:knowledge:problem:revision-not-found`. An invalid revision UUID returns `400` with
-`errors.revisionId`.
+Use an [exact revision read](#article-revision-history) with the returned `revisionId` to read the
+matching content after a subsequent edit.
 
 Both routes use the scoped workspace authorization rules above. Invalid or repeated search
 parameters return the standard `400` Problem Details response with entries in `errors.q`,
@@ -443,6 +442,54 @@ The Article navigation migration replaces the parent index to support ordered li
 bootstrapped owner, workspace, memberships, node IDs, revisions, and current pointers survive the
 upgrade unchanged. Both providers verify root discovery and legacy and scoped reads from an
 upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).
+
+## Article revision history
+
+These routes use the owner-authorized workspace and require an effectively active Article with a
+committed current revision. All paths below start with
+`/api/workspaces/{workspaceId}/articles/{id}`.
+
+| Method and suffix | Input | Success |
+| --- | --- | --- |
+| `GET /revisions` | Optional `pageSize` (1–100, default 50) and `cursor` | `200`, page with `items` and `nextCursor` |
+| `GET /revisions/{revisionId}` | Canonical revision UUID | `200`, exact revision object |
+| `POST /revisions/{revisionId}/restore` | Canonical source revision UUID and `{ "expectedRevisionVersion": integer }` | `200`, scoped Article body with the newly appended `currentRevision` |
+
+History items and exact reads use the same object as `currentRevision`, with `id`, `version`,
+`title`, `contentMarkdown`, `createdAt`, and `createdBy`. Titles and Markdown are returned as
+stored. Every revision retains its ID, timestamp, and author after an edit or restore.
+The history includes the current revision and orders by descending version. Pass a non-null
+`nextCursor` unchanged with the same workspace, Article, and page size to continue with versions
+strictly older than the last item. New revisions appear when the client refreshes from the first
+page. Cursors also bind the trusted actor and operation, and each page rechecks visibility. The
+final page returns `nextCursor: null`.
+
+Restore uses the current revision version observed by the caller as the positive
+`expectedRevisionVersion`. The source is selected by its exact revision ID. Restore copies the
+source title and Markdown into the next version with a new revision ID, the trusted restoring
+actor, and the server's UTC timestamp. It appends even when the selected revision is already
+current or the content is identical. The Article ID, structure version, parent, status, and all
+earlier revisions are preserved. The append, pointer change, and current search projection commit
+together under the same workspace write guard as an edit. A failed operation leaves the history
+and current pointer as they were.
+
+| Condition | Status and Problem Details type |
+| --- | --- |
+| Workspace unavailable to the actor | `404`, `urn:knowledge:problem:workspace-not-found` |
+| Article missing, foreign, or effectively archived when listing or restoring | `404`, `urn:knowledge:problem:article-not-found` |
+| No matching revision for an exact read, or no matching source within an eligible Article when restoring | `404`, `urn:knowledge:problem:revision-not-found` |
+| Stale `expectedRevisionVersion` for an eligible Article and source revision | `409`, `urn:knowledge:problem:revision-conflict`, with `currentRevisionVersion` |
+| Malformed ID, invalid or repeated paging input, mismatched cursor, or missing or nonpositive expected version | `400`, `urn:knowledge:problem:validation` |
+
+Field validation uses `errors.id`, `errors.revisionId`, `errors.pageSize`, `errors.cursor`, or
+`errors.expectedRevisionVersion`, as applicable.
+
+The web comparison can pair exact revisions by ID and use the current Article version to guard a
+restore. On conflict, refresh the current Article before offering a new restore attempt. A
+successful restore returns the new current revision for the editor and history refresh. The
+shared application service exposes `ListRevisionsAsync`, `GetRevisionAsync`, and
+`RestoreRevisionAsync` for callers with trusted, authorized workspace context. This is the history
+and exact-read behavior for the planned MCP history tool.
 
 ## Article structure and relation contracts
 
@@ -541,9 +588,9 @@ explicitly active Article is a no-op if its ancestors are active. A blocked stat
 or relation mutation involving an effectively archived Article returns an archived-state
 conflict (409). Recovery restores a blocking ancestor first.
 
-Ordinary root and child lists, `hasChildren`, direct Article and revision reads, context, and
-search exclude effectively archived Articles. Ordinary reads by ID use the same not-found result
-as an absent Article. Content edits and content restores return the same not-found result.
+Ordinary root and child lists, `hasChildren`, direct Article reads, revision history and exact
+reads, context, and search exclude effectively archived Articles. Ordinary reads by ID, content
+edits, and content restores report the same result they would for an absent Article.
 This applies to legacy fixed-workspace HTTP and local MCP content access as well as scoped HTTP,
 so changing transports cannot bypass archive. Creating below an effectively archived parent
 returns the existing parent-not-found result. Evaluate ancestry, visibility, and returned data

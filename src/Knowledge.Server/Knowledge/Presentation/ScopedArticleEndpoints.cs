@@ -27,7 +27,9 @@ internal static class ScopedArticleEndpoints
         articles.MapGet("/{id}/recovery", GetRecoveryStateAsync);
         articles.MapPut("/{id}/parent", MoveAsync);
         articles.MapPut("/{id}/status", SetStatusAsync);
+        articles.MapGet("/{id}/revisions", ListRevisionsAsync);
         articles.MapGet("/{id}/revisions/{revisionId}", GetRevisionAsync);
+        articles.MapPost("/{id}/revisions/{revisionId}/restore", RestoreRevisionAsync);
         articles.MapPut("/{id}", UpdateAsync);
         ArticleRelationEndpoints.Map(workspace, articles);
     }
@@ -87,27 +89,7 @@ internal static class ScopedArticleEndpoints
             }
         }
 
-        var pageSize = KeysetPagination.DefaultPageSize;
-        if (query.TryGetValue("pageSize", out var requestedSize) &&
-            (requestedSize.Count != 1 ||
-             !int.TryParse(requestedSize[0], NumberStyles.None, CultureInfo.InvariantCulture, out pageSize)))
-        {
-            errors["pageSize"] = ["Page size must be an integer between 1 and 100."];
-        }
-
-        string? cursor = null;
-        if (query.TryGetValue("cursor", out var requestedCursor))
-        {
-            if (requestedCursor.Count != 1)
-            {
-                errors["cursor"] = ["Cursor must be supplied once."];
-            }
-            else
-            {
-                cursor = requestedCursor[0];
-            }
-        }
-
+        var (pageSize, cursor) = ReadPageQuery(query, errors);
         if (errors.Count != 0)
         {
             return ArticleProblems.Validation(context, errors);
@@ -141,20 +123,7 @@ internal static class ScopedArticleEndpoints
             errors["q"] = ["Search query must be supplied once."];
         }
 
-        var pageSize = KeysetPagination.DefaultPageSize;
-        if (query.TryGetValue("pageSize", out var requestedSize) &&
-            (requestedSize.Count != 1 ||
-             !int.TryParse(requestedSize[0], NumberStyles.None, CultureInfo.InvariantCulture, out pageSize)))
-        {
-            errors["pageSize"] = ["Page size must be an integer between 1 and 100."];
-        }
-
-        var cursor = query["cursor"];
-        if (cursor.Count > 1)
-        {
-            errors["cursor"] = ["Cursor must be supplied once."];
-        }
-
+        var (pageSize, cursor) = ReadPageQuery(query, errors);
         if (errors.Count != 0)
         {
             return ArticleProblems.Validation(context, errors);
@@ -164,7 +133,7 @@ internal static class ScopedArticleEndpoints
             context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
             terms.Count == 1 ? terms[0] : null,
             pageSize,
-            cursor.Count == 1 ? cursor[0] : null,
+            cursor,
             cancellationToken);
         return result.Errors is null
             ? Results.Ok(result.Page)
@@ -254,13 +223,48 @@ internal static class ScopedArticleEndpoints
             request.Title,
             request.ContentMarkdown,
             cancellationToken);
-        return result.Status switch
+        return RevisionWriteResponse(context, result);
+    }
+
+    private static IResult RevisionWriteResponse(HttpContext context, ArticleResult result) =>
+        result.Status switch
         {
             ArticleResultStatus.Updated => Results.Ok(ScopedArticleResponse.From(result.Article!)),
             ArticleResultStatus.NotFound => ArticleProblems.NotFound(context),
+            ArticleResultStatus.RevisionNotFound => ArticleProblems.RevisionNotFound(context),
             ArticleResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
             ArticleResultStatus.RevisionConflict => ArticleProblems.RevisionConflict(
                 context, result.CurrentRevisionVersion!.Value),
+            _ => throw ArticleEndpoints.UnexpectedStatus(result.Status),
+        };
+
+    private static async Task<IResult> ListRevisionsAsync(
+        string id,
+        ArticleService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var (pageSize, cursor) = ReadPageQuery(context.Request.Query, errors);
+        if (errors.Count != 0)
+        {
+            return ArticleProblems.Validation(context, errors);
+        }
+
+        var result = await service.ListRevisionsAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
+            articleId, pageSize, cursor, cancellationToken);
+        return result.Status switch
+        {
+            ArticleResultStatus.Found => Results.Ok(new ArticleRevisionPageResponse(
+                result.Page!.Items.Select(ArticleRevisionResponse.From).ToArray(), result.Page.NextCursor)),
+            ArticleResultStatus.NotFound => ArticleProblems.NotFound(context),
+            ArticleResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
             _ => throw ArticleEndpoints.UnexpectedStatus(result.Status),
         };
     }
@@ -285,6 +289,30 @@ internal static class ScopedArticleEndpoints
         var result = await service.GetRevisionAsync(
             context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(), articleId, revision, cancellationToken);
         return result is null ? ArticleProblems.RevisionNotFound(context) : Results.Ok(ArticleRevisionResponse.From(result));
+    }
+
+    private static async Task<IResult> RestoreRevisionAsync(
+        string id,
+        string revisionId,
+        RestoreRevisionRequest request,
+        ArticleService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        if (!ArticleEndpoints.TryParseCanonicalId(revisionId, out var revision))
+        {
+            return InvalidId(context, "revisionId", "Revision");
+        }
+
+        var result = await service.RestoreRevisionAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
+            articleId, revision, request.ExpectedRevisionVersion, cancellationToken);
+        return RevisionWriteResponse(context, result);
     }
 
     private static async Task<IResult> GetContextAsync(
@@ -398,6 +426,33 @@ internal static class ScopedArticleEndpoints
             [field] = [$"{name} ID must be a canonical lowercase hyphenated UUID."],
         });
 
+    private static (int PageSize, string? Cursor) ReadPageQuery(
+        IQueryCollection query, Dictionary<string, string[]> errors)
+    {
+        var pageSize = KeysetPagination.DefaultPageSize;
+        if (query.TryGetValue("pageSize", out var requestedSize) &&
+            (requestedSize.Count != 1 ||
+             !int.TryParse(requestedSize[0], NumberStyles.None, CultureInfo.InvariantCulture, out pageSize)))
+        {
+            errors["pageSize"] = ["Page size must be an integer between 1 and 100."];
+        }
+
+        string? cursor = null;
+        if (query.TryGetValue("cursor", out var requestedCursor))
+        {
+            if (requestedCursor.Count != 1)
+            {
+                errors["cursor"] = ["Cursor must be supplied once."];
+            }
+            else
+            {
+                cursor = requestedCursor[0];
+            }
+        }
+
+        return (pageSize, cursor);
+    }
+
     private sealed record ScopedCreateArticleRequest(string? Title, string? ContentMarkdown, JsonElement ParentId);
 
     private sealed record ScopedUpdateArticleRequest(
@@ -406,6 +461,10 @@ internal static class ScopedArticleEndpoints
     private sealed record ScopedMoveArticleRequest(int ExpectedStructureVersion, JsonElement ParentId);
 
     private sealed record ScopedStatusArticleRequest(int ExpectedStructureVersion, string? Status);
+
+    private sealed record RestoreRevisionRequest(int ExpectedRevisionVersion);
+
+    private sealed record ArticleRevisionPageResponse(IReadOnlyList<ArticleRevisionResponse> Items, string? NextCursor);
 
     private sealed record ArticleSummaryResponse(
         Guid Id,
