@@ -15,11 +15,12 @@ internal static class ArticleSearchIndex
         Guid afterId,
         CancellationToken cancellationToken)
     {
+        var activePath = ArticleHierarchyQueries.ActivePath(dbContext);
         if (dbContext.Database.IsSqlite())
         {
             var scope = $"""WorkspaceId : "{workspaceId:D}" AND """;
             var keywords = string.Join(" AND ", terms.Select(term => $"\"{term}\""));
-            const string sqlite = $$"""
+            var sqlite = $$"""
                 WITH title_matches AS (
                     SELECT rowid FROM "ArticleSearch"
                     WHERE "ArticleSearch" MATCH {0}
@@ -36,7 +37,7 @@ internal static class ArticleSearchIndex
                     AND r."Id" = n."CurrentRevisionId" AND r."Id" = "ArticleSearch"."RevisionId"
                 LEFT JOIN title_matches ON title_matches.rowid = "ArticleSearch".rowid
                 WHERE "ArticleSearch" MATCH {2}
-                    AND n."WorkspaceId" = {3} AND {{ArticleHierarchyQueries.ActivePath}}
+                    AND n."WorkspaceId" = {3} AND {{activePath}}
                     AND (CASE WHEN title_matches.rowid IS NULL THEN 1 ELSE 0 END, n."Id") > ({4}, {5})
                 ORDER BY "Rank", n."Id"
                 LIMIT {6}
@@ -47,7 +48,7 @@ internal static class ArticleSearchIndex
                 .ToListAsync(cancellationToken);
         }
 
-        const string postgreSql = $$"""
+        var postgreSql = $$"""
             WITH input AS (SELECT {0} AS terms),
             search_query AS (
                 SELECT plainto_tsquery('pg_catalog.simple', terms) AS query,
@@ -65,7 +66,7 @@ internal static class ArticleSearchIndex
                 JOIN "KnowledgeNodes" AS n ON n."WorkspaceId" = s."WorkspaceId" AND n."Id" = s."NodeId"
                     AND n."CurrentRevisionId" = s."RevisionId"
                 CROSS JOIN search_query
-                WHERE n."WorkspaceId" = {1} AND {{ArticleHierarchyQueries.ActivePath}}
+                WHERE n."WorkspaceId" = {1} AND {{activePath}}
                     AND (s."Document" @@ query OR
                         (s."OverflowTerms" IS NOT NULL AND numnode(query) > 0 AND s."OverflowTerms" @> lexemes))
             ),

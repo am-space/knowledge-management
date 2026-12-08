@@ -35,11 +35,12 @@ internal static class ArticleListing
         // SQLite compares the stored UTC timestamp and UUID text directly. PostgreSQL uses
         // native timestamp and UUID ordering, which gives the same order for these values.
         // Use an exact parent predicate and seek so both providers can use the listing index.
+        var activePath = ArticleHierarchyQueries.ActivePath(dbContext);
         var parentPredicate = parentId is null ? """n."ParentId" IS NULL""" : """n."ParentId" = {7}""";
         var selection = parentId is null ? "SELECT 1" : $$"""
             SELECT 1 FROM "KnowledgeNodes" AS n
             WHERE n."WorkspaceId" = {0} AND n."Id" = {7} AND n."Type" = {1}
-              AND n."CurrentRevisionId" IS NOT NULL AND ({6} OR {{ArticleHierarchyQueries.ActivePath}})
+              AND n."CurrentRevisionId" IS NOT NULL AND ({6} OR {{activePath}})
             """;
 
         // The selection row distinguishes an empty branch from an unavailable parent in
@@ -50,7 +51,7 @@ internal static class ArticleListing
                 SELECT n."Id", n."WorkspaceId", n."ParentId", r."Title", n."CreatedAt",
                        r."Id" AS "CurrentRevisionId", r."Version" AS "CurrentRevisionVersion",
                        lower(n."Status") AS "Status", n."StructureVersion",
-                       CASE WHEN {6} AND NOT {{ArticleHierarchyQueries.ActivePath}}
+                       CASE WHEN {6} AND NOT {{activePath}}
                             THEN 'archived' ELSE 'active' END AS "EffectiveStatus",
                        EXISTS (
                            SELECT 1 FROM "KnowledgeNodes" AS child

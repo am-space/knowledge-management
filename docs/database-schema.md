@@ -1,7 +1,7 @@
 # Conceptual database schema
 
 This document describes the provider-neutral relational model. Identity, personal workspaces,
-Article nodes, and immutable revisions are implemented through EF Core.
+Article nodes, immutable revisions, and typed Article relations are implemented through EF Core.
 
 ## Identity and tenancy
 
@@ -141,13 +141,20 @@ RemovedAt?
 RemovedBy?
 ```
 
-This relation model is planned. Use workspace-scoped foreign keys for both endpoints. Reinforce
-the prohibition on self-links and uniqueness of live edges by type and endpoint pair with
-database constraints or indexes. The symmetric `relates_to` pair uses canonical order. Record
-creation actor and time on insert and set both removal fields together on the first removal.
-Keep removed IDs and their provenance. The application validates direction, eligibility, and
-cycles in the write transaction under the workspace guard. See the
-[typed relation contract](knowledge-contracts.md#typed-relations).
+The `KnowledgeRelations` table uses workspace-scoped foreign keys for both endpoints. Checks
+enforce distinct endpoints, supported types, canonical UUID ordering for symmetric `relates_to`
+pairs, and paired removal fields. The actor references point to `Users`.
+
+A filtered unique index on workspace, source, type, and target enforces live-edge uniqueness
+and supports directed cycle traversal. Separate live-edge indexes on workspace, endpoint,
+creation time, and relation ID support incoming and outgoing pagination. Both providers use a
+recursive CTE for directed reachability. The application validates endpoint eligibility and the
+live graph under the same workspace write guard as archive and move.
+
+Creation provenance is immutable through EF Core. First removal records both the UTC timestamp
+and actor in the existing row. Removed rows retain their IDs and provenance and release the
+live-edge uniqueness slot. The generated migrations add the table and indexes alongside
+existing Article data. See the [typed relation contract](knowledge-contracts.md#typed-relations).
 
 ## Derived and consistency data
 
@@ -166,7 +173,7 @@ or cross-workspace results.
 | Tenant isolation | Application checks; possible future RLS | Application checks in a single-process profile |
 | Migrations | `PostgreSqlKnowledgeDbContext` history | `SqliteKnowledgeDbContext` history |
 
-Typed relations and vector search remain planned.
+Vector search remains planned.
 Migration tests upgrade both providers from the Milestone 1 schema. They verify that the original
 owner can select the same workspace and discover the same Article as a root, with the original
 revision history, exact Markdown, and current pointer. They also reject model drift and exercise

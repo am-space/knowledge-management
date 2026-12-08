@@ -188,8 +188,9 @@ public sealed partial class ArticleEndpointTests
             await db.SaveChangesAsync();
         }
 
-        foreach (var path in new[] { ownedPath, $"/api/workspaces/{Guid.NewGuid():D}/articles" })
+        foreach (var workspace in new[] { $"/api/workspaces/{ownedId:D}", $"/api/workspaces/{Guid.NewGuid():D}" })
         {
+            var path = $"{workspace}/articles";
             foreach (var response in new[]
             {
                 await client.GetAsync($"{path}?pageSize=1&cursor={cursor}"),
@@ -197,6 +198,9 @@ public sealed partial class ArticleEndpointTests
                 await client.GetAsync($"{path}/{articleId:D}"),
                 await client.GetAsync($"{path}/{articleId:D}/context"),
                 await client.GetAsync($"{path}/{articleId:D}/recovery"),
+                await client.GetAsync($"{path}/{articleId:D}/relations"),
+                await client.PostAsJsonAsync($"{path}/{articleId:D}/relations", new { targetId = Guid.NewGuid(), type = "relates_to" }),
+                await client.DeleteAsync($"{workspace}/relations/{Guid.NewGuid():D}"),
                 await client.GetAsync($"{path}/recovery"),
                 await client.PostAsJsonAsync(path, create),
                 await client.PutAsJsonAsync($"{path}/{articleId:D}", update),
@@ -651,6 +655,7 @@ public sealed partial class ArticleEndpointTests
             "urn:knowledge:problem:validation" => ["errors", "status", "title", "traceId", "type"],
             "urn:knowledge:problem:revision-conflict" => ["currentRevisionVersion", "status", "title", "traceId", "type"],
             "urn:knowledge:problem:structure-conflict" => ["currentStructureVersion", "status", "title", "traceId", "type"],
+            "urn:knowledge:problem:relation-conflict" => ["reason", "status", "title", "traceId", "type"],
             _ => ["status", "title", "traceId", "type"],
         };
         Assert.Equal(allowedFields,

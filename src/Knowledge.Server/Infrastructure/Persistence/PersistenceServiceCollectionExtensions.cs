@@ -43,6 +43,7 @@ public static class PersistenceServiceCollectionExtensions
         });
         services.AddScoped<ArticleService>();
         services.AddScoped<ArticleHierarchyService>();
+        services.AddScoped<ArticleRelationService>();
         services.AddScoped<ArticleSearchService>();
         services.AddScoped<WorkspaceService>();
         services.AddSingleton(TimeProvider.System);

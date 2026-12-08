@@ -100,16 +100,16 @@ Milestone 1 schema on both providers. See [testing](testing.md#executable-eviden
 ## Preserved semantics
 
 Local mode retains users, workspaces, memberships, stable knowledge-node IDs, immutable revisions,
-and workspace IDs. Structured relations remain planned. It must not use a
-simplified local-only domain model.
+workspace IDs, and typed Article relations with their creation and removal provenance.
 
 ## Search capabilities
 
 The [workspace search HTTP API](knowledge-contracts.md#workspace-article-search) uses SQLite FTS5
 to find current Article titles and Markdown and return their matching revision IDs. The
 [Article hierarchy API](knowledge-contracts.md#move-and-hierarchy) uses recursive CTEs to read
-ancestor paths and validate audited moves. Indexed relational tables for graph relations remain
-planned.
+ancestor paths and validate audited moves. The [typed relation HTTP API](knowledge-contracts.md#typed-relations)
+uses indexed relation tables for incoming and outgoing links and recursive queries for directed
+cycle checks.
 
 The [archive and recovery routes](knowledge-contracts.md#archive-and-restore) hide archived
 branches from navigation, search, and ordinary content access. The workspace owner can discover

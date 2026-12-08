@@ -19,6 +19,8 @@ public abstract class KnowledgeDbContext(DbContextOptions options) : DbContext(o
 
     public DbSet<ArticleStructureChange> ArticleStructureChanges => Set<ArticleStructureChange>();
 
+    public DbSet<KnowledgeRelation> KnowledgeRelations => Set<KnowledgeRelation>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(KnowledgeDbContext).Assembly);
 
@@ -106,6 +108,13 @@ public abstract class KnowledgeDbContext(DbContextOptions options) : DbContext(o
                 entry.State is EntityState.Modified or EntityState.Deleted))
         {
             throw new InvalidOperationException("Article structure changes are immutable.");
+        }
+
+        if (ChangeTracker.Entries<KnowledgeRelation>().Any(entry =>
+                entry.State == EntityState.Deleted ||
+                (entry.State == EntityState.Modified && entry.Property(relation => relation.RemovedAt).OriginalValue is not null)))
+        {
+            throw new InvalidOperationException("Relation history is immutable.");
         }
     }
 

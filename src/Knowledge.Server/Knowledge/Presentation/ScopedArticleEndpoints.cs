@@ -15,8 +15,9 @@ internal static class ScopedArticleEndpoints
 {
     public static void MapScopedArticleEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var articles = endpoints.MapGroup("/api/workspaces/{workspaceId}/articles");
-        articles.AddEndpointFilter(AuthorizeWorkspaceAsync);
+        var workspace = endpoints.MapGroup("/api/workspaces/{workspaceId}");
+        workspace.AddEndpointFilter(AuthorizeWorkspaceAsync);
+        var articles = workspace.MapGroup("/articles");
         articles.MapGet("/", ListAsync);
         articles.MapPost("/", CreateAsync);
         articles.MapGet("/search", SearchAsync);
@@ -28,6 +29,7 @@ internal static class ScopedArticleEndpoints
         articles.MapPut("/{id}/status", SetStatusAsync);
         articles.MapGet("/{id}/revisions/{revisionId}", GetRevisionAsync);
         articles.MapPut("/{id}", UpdateAsync);
+        ArticleRelationEndpoints.Map(workspace, articles);
     }
 
     private static async ValueTask<object?> AuthorizeWorkspaceAsync(
@@ -390,7 +392,7 @@ internal static class ScopedArticleEndpoints
             _ => throw new InvalidOperationException($"Unexpected Article structure result: {result.Status}."),
         };
 
-    private static IResult InvalidId(HttpContext context, string field, string name) =>
+    internal static IResult InvalidId(HttpContext context, string field, string name) =>
         ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
             [field] = [$"{name} ID must be a canonical lowercase hyphenated UUID."],

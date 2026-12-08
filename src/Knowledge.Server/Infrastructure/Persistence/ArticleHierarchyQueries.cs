@@ -6,16 +6,24 @@ namespace Knowledge.Server.Infrastructure.Persistence;
 
 internal static class ArticleHierarchyQueries
 {
+    // SQLite keeps the left side of a CROSS JOIN outermost. Read the next ancestor
+    // ID first so the parent lookup can seek on both workspace and ID.
+    private static readonly string SqliteActivePath = BuildActivePath("CROSS JOIN");
+    private static readonly string PostgreSqlActivePath = BuildActivePath("JOIN");
+
+    internal static string ActivePath(KnowledgeDbContext dbContext) =>
+        dbContext.Database.IsSqlite() ? SqliteActivePath : PostgreSqlActivePath;
+
     // The outer query supplies a workspace-scoped Article as n. A path is visible only
     // when it reaches a root through active Articles with committed revisions.
-    internal const string ActivePath = """
+    private static string BuildActivePath(string join) => $$"""
         (n."Type" = 'Article' AND n."Status" = 'Active' AND n."CurrentRevisionId" IS NOT NULL AND EXISTS (
             WITH RECURSIVE next_ancestor("Id") AS (
                 SELECT n."ParentId"
                 UNION
                 SELECT parent."ParentId"
                 FROM next_ancestor
-                JOIN "KnowledgeNodes" AS parent
+                {{join}} "KnowledgeNodes" AS parent
                   ON parent."WorkspaceId" = n."WorkspaceId" AND parent."Id" = next_ancestor."Id"
                 WHERE parent."Type" = 'Article' AND parent."Status" = 'Active'
                   AND parent."CurrentRevisionId" IS NOT NULL
@@ -26,9 +34,9 @@ internal static class ArticleHierarchyQueries
 
     public static IQueryable<KnowledgeNode> ActiveArticle(KnowledgeDbContext dbContext, Guid workspaceId, Guid nodeId)
     {
-        const string sql = $$"""
+        var sql = $$"""
             SELECT n.* FROM "KnowledgeNodes" AS n
-            WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND {{ActivePath}}
+            WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND {{ActivePath(dbContext)}}
             """;
         return dbContext.KnowledgeNodes.FromSqlRaw(sql, workspaceId, nodeId);
     }
@@ -36,9 +44,9 @@ internal static class ArticleHierarchyQueries
     public static Task<ArticleRecoveryState?> ReadRecoveryStateAsync(
         KnowledgeDbContext dbContext, Guid workspaceId, Guid nodeId, CancellationToken cancellationToken)
     {
-        const string sql = $$"""
+        var sql = $$"""
             SELECT n."Id", n."WorkspaceId", n."ParentId", lower(n."Status") AS "Status", n."StructureVersion",
-                   CASE WHEN {{ActivePath}} THEN 'active' ELSE 'archived' END AS "EffectiveStatus"
+                   CASE WHEN {{ActivePath(dbContext)}} THEN 'active' ELSE 'archived' END AS "EffectiveStatus"
             FROM "KnowledgeNodes" AS n
             WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND n."Type" = 'Article'
               AND n."CurrentRevisionId" IS NOT NULL

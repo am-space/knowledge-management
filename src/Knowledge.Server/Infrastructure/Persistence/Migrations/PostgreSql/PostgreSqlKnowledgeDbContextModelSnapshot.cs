@@ -131,6 +131,68 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                         });
                 });
 
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeRelation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RemovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SourceNodeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TargetNodeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedBy");
+
+                    b.HasIndex("RemovedBy");
+
+                    b.HasIndex("WorkspaceId", "SourceNodeId", "CreatedAt", "Id")
+                        .HasFilter("\"RemovedAt\" IS NULL");
+
+                    b.HasIndex("WorkspaceId", "SourceNodeId", "Type", "TargetNodeId")
+                        .IsUnique()
+                        .HasFilter("\"RemovedAt\" IS NULL");
+
+                    b.HasIndex("WorkspaceId", "TargetNodeId", "CreatedAt", "Id")
+                        .HasFilter("\"RemovedAt\" IS NULL");
+
+                    b.ToTable("KnowledgeRelations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_KnowledgeRelations_DistinctEndpoints", "\"SourceNodeId\" <> \"TargetNodeId\"");
+
+                            t.HasCheckConstraint("CK_KnowledgeRelations_RemovalProvenance", "(\"RemovedAt\" IS NULL) = (\"RemovedBy\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_KnowledgeRelations_SupportedType", "\"Type\" IN ('relates_to', 'depends_on', 'supersedes')");
+
+                            t.HasCheckConstraint("CK_KnowledgeRelations_SymmetricOrder", "\"Type\" <> 'relates_to' OR \"SourceNodeId\" < \"TargetNodeId\"");
+                        });
+                });
+
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeRevision", b =>
                 {
                     b.Property<Guid>("Id")
@@ -295,6 +357,34 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("CurrentRevision");
+                });
+
+            modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeRelation", b =>
+                {
+                    b.HasOne("Knowledge.Server.Workspaces.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Workspaces.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("RemovedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "SourceNodeId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Knowledge.Server.Knowledge.Domain.KnowledgeNode", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "TargetNodeId")
+                        .HasPrincipalKey("WorkspaceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Knowledge.Server.Knowledge.Domain.KnowledgeRevision", b =>

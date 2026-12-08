@@ -331,7 +331,7 @@ This is the initial hierarchy provenance record; no synthetic content revision o
 event is created. All later content updates retain that parent. Historical content does not imply
 a versioned hierarchy. Existing roots keep null parents and their original provenance; upgrade
 does not invent events or rewrite revisions. [ADR-0008](adr/0008-article-structure-and-relation-audit.md)
-extends this provenance when moves, status transitions, and relations are delivered.
+extends provenance to moves, status transitions, and relations.
 
 ### New-route errors and response allowlist
 
@@ -449,8 +449,8 @@ upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).
 [ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the behavior for move,
 archive/restore, and relation operations. The
 [compatibility and acceptance matrix](testing.md#article-structure-and-relation-acceptance-matrix)
-applies to SQLite and PostgreSQL. Move, context, archive, and restore are available through
-scoped HTTP. The typed relation section describes the agreed contract for that delivery.
+applies to SQLite and PostgreSQL. The workspace owner can use scoped HTTP to move Articles,
+read ancestor context, archive and restore branches, and manage typed relations.
 
 ### Versions, provenance, and transaction boundaries
 
@@ -608,3 +608,31 @@ subsequently archived. Missing and foreign relation IDs both return not found. R
 while the equivalent edge is live returns a duplicate conflict. After removal, create is a
 fresh operation, so a client recovering from an uncertain create should first check the
 relation list.
+
+#### HTTP routes
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `POST /api/workspaces/{workspaceId}/articles/{id}/relations` | JSON with `targetId` and `type`. The path Article is the source for directed types. | `201 Created` with a relation object and the exact relation URI in `Location` |
+| `GET /api/workspaces/{workspaceId}/articles/{id}/relations` | Optional `pageSize` (default 50, range 1–100) and opaque `cursor` | `200 OK` with `items` and nullable `nextCursor`. An active Article with no visible links returns an empty page. |
+| `DELETE /api/workspaces/{workspaceId}/relations/{relationId}` | The exact relation URI returned by create | `204 No Content`, including a repeat after removal |
+
+Relation objects return `id`, `workspaceId`, `sourceId`, `targetId`, `type`, `direction`,
+`createdAt` (UTC), and `createdBy`. IDs use canonical lowercase hyphenated UUIDs. The direction is
+relative to the Article in the path. On create, directed relations are `outgoing`. On listing,
+they are `outgoing` at the source and `incoming` at the target. A symmetric relation returns
+`undirected` at both endpoints. Endpoint IDs can be opened through the scoped Article routes.
+
+The list returns immediate links ordered by creation time and relation ID, ascending. The same
+page size, Article, workspace, and authorized actor are required to continue. Each request
+reauthorizes the workspace and reads the current graph. Changes before the cursor require a
+refresh from the first page to become visible.
+
+| Status | Problem Details type suffix and condition |
+| --- | --- |
+| 400 | `validation` for invalid IDs, request fields, pagination, or self-links |
+| 404 | `workspace-not-found` for absent or unauthorized workspaces, `article-not-found` for absent or foreign endpoints or an unavailable list subject, and `relation-not-found` for absent or foreign relation IDs |
+| 409 | `article-archived` when a current endpoint is effectively archived on create or first removal |
+| 409 | `relation-conflict` with `reason` set to `duplicate` or `cycle` |
+
+Problem Details types use the `urn:knowledge:problem:` prefix.
