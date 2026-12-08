@@ -66,6 +66,18 @@ internal static class ArticleProblems
         statusCode: StatusCodes.Status409Conflict,
         extensions: Extensions(context));
 
+    public static IResult RelationNotFound(HttpContext context) => Results.Problem(
+        type: "urn:knowledge:problem:relation-not-found",
+        title: "Article relation not found.",
+        statusCode: StatusCodes.Status404NotFound,
+        extensions: Extensions(context));
+
+    public static IResult RelationConflict(HttpContext context, string reason) => Results.Problem(
+        type: "urn:knowledge:problem:relation-conflict",
+        title: "The Article relation conflicts with the live graph.",
+        statusCode: StatusCodes.Status409Conflict,
+        extensions: Extensions(context, ("reason", reason)));
+
     public static IResult Unexpected(HttpContext context) => Results.Problem(
         title: "An unexpected error occurred.",
         statusCode: StatusCodes.Status500InternalServerError,
