@@ -246,8 +246,9 @@ unchanged. Scoped Article writes store UTC timestamps at microsecond precision, 
 returned on a write matches subsequent reads on either provider. A scoped update returns a
 `parentId` validation error whenever the field is supplied, even if it is null or matches the
 current parent.
-Scoped get/update operate on active Articles with a committed current revision; otherwise they return
-Article-not-found. This does not change legacy behavior or introduce a status transition operation.
+Ordinary Article reads and content updates operate on effectively active Articles with a
+committed current revision. See [archive and restore](#archive-and-restore) for visibility and
+recovery.
 
 Listing without `parentId` returns roots only. A canonical UUID selects that Article's direct
 children, not all descendants. Empty, repeated, malformed, and literal `null` query values are
@@ -280,9 +281,9 @@ An Article summary page has this shape:
 Summaries omit Markdown and author details. `title`, `currentRevisionId`, and
 `currentRevisionVersion` describe one committed current revision of that node, never a mixture of
 revisions. `hasChildren` considers only eligible direct children in the same workspace. The listed
-nodes and selectable parents are active Articles with a committed current revision. Milestone 1
-Articles meet these conditions and are roots; unsupported types or inactive parents are treated as
-absent by these new operations. No archived-content filter is exposed in this milestone.
+nodes and selectable parents are effectively active Articles with a committed current revision.
+Milestone 1 Articles start as active roots. Use the separate
+[recovery routes](#archive-and-restore) to discover archived Articles.
 
 ### Ordering and bounded retrieval
 
@@ -367,8 +368,8 @@ must match all query terms across those two fields. Words and numbers are matche
 using the database tokenizer. Combining marks stay attached to their word. Punctuation and
 whitespace in the query separate terms. The providers can differ in how they recognize tokens in
 stored text and how they select excerpt boundaries.
-Quotes, operators, and wildcards have no search syntax. The shipped search checks the Article's
-own status. The [archive contract](#archive-and-restore) extends eligibility to its ancestry.
+Quotes, operators, and wildcards have no search syntax. Search checks the Article's status and
+ancestry before applying pagination. See [archive and restore](#archive-and-restore).
 
 | Parameter | Rules |
 | --- | --- |
@@ -448,9 +449,8 @@ upgraded Milestone 1 database. See [testing](testing.md#executable-evidence).
 [ADR-0008](adr/0008-article-structure-and-relation-audit.md) defines the behavior for move,
 archive/restore, and relation operations. The
 [compatibility and acceptance matrix](testing.md#article-structure-and-relation-acceptance-matrix)
-applies to SQLite and PostgreSQL. The move and context routes are available through scoped HTTP.
-Archive/restore and relation operations below describe the agreed behavior for their delivery
-issues.
+applies to SQLite and PostgreSQL. Move, context, archive, and restore are available through
+scoped HTTP. The typed relation section describes the agreed contract for that delivery.
 
 ### Versions, provenance, and transaction boundaries
 
@@ -555,6 +555,30 @@ the current parent, explicit status, effective status, and structure version so 
 identify the ancestor that needs to be restored. For example, with active `A → B → C` in
 parent-to-child order, archive `C` and then `A`. Restore `A` to reveal `A` and `B`. `C`
 remains archived and can now be restored separately.
+
+| Scoped route | Input | Success |
+| --- | --- | --- |
+| `PUT /api/workspaces/{workspaceId}/articles/{id}/status` | `status` (`"archived"` to archive or `"active"` to restore), `expectedStructureVersion` (positive integer) | `200` with `id`, `workspaceId`, `parentId`, `status`, and `structureVersion` |
+| `GET /api/workspaces/{workspaceId}/articles/recovery` | Optional `parentId`, `pageSize`, and `cursor` | `200` with a page of Article summaries including `status`, `effectiveStatus`, and `structureVersion` |
+| `GET /api/workspaces/{workspaceId}/articles/{id}/recovery` | None | `200` with the status write's response fields plus `effectiveStatus` |
+
+Recovery lists roots when the parent is omitted and direct children when supplied. An archived
+parent is selectable for recovery. In a recovery summary, `hasChildren` counts both active and
+archived direct children. Use the same page size and ordering rules as ordinary lists. Recovery
+cursors bind to the recovery route and cannot be used with ordinary lists. Recovery routes expose
+structural metadata, and the recovery list includes the title and revision identifiers.
+
+| Result | HTTP status and problem type |
+| --- | --- |
+| Invalid ID, status input, or expected version | `400 urn:knowledge:problem:validation` |
+| Article or selected parent absent, foreign, or unsupported | `404 urn:knowledge:problem:article-not-found` |
+| Stale structure version on a status change | `409 urn:knowledge:problem:structure-conflict`, with `currentStructureVersion` |
+| An ancestor blocks a status change | `409 urn:knowledge:problem:article-archived` |
+
+When blocked by an ancestor, use recovery metadata to walk toward the root, restore the blocking
+ancestors from the top down, and re-read the Article's structure version before retrying. Refresh
+affected navigation and search views after a committed status change. Use the restored Article's
+original ID and revision IDs to reopen it.
 
 ### Typed relations
 

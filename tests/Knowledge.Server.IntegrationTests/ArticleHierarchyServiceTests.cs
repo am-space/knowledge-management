@@ -45,7 +45,7 @@ public sealed partial class ArticleServiceTests
         Assert.Equal(chain[0].Id, complete.Ancestors[0].Id);
 
         var cycle = await service.MoveAsync(workspace, chain[0].Id, chain[^1].Id, 1, default);
-        Assert.Equal(ArticleMoveStatus.HierarchyConflict, cycle.Status);
+        Assert.Equal(ArticleStructureResultStatus.HierarchyConflict, cycle.Status);
         Assert.Empty(await db.ArticleStructureChanges.AsNoTracking().ToListAsync());
         var root = Assert.IsType<ArticleContext>(await service.GetContextAsync(workspace, chain[0].Id, default));
         Assert.Null(root.Article.ParentId);
@@ -57,7 +57,7 @@ public sealed partial class ArticleServiceTests
             """);
         Assert.Null(await service.GetContextAsync(workspace, chain[^1].Id, default));
         var blocked = await service.MoveAsync(workspace, chain[^1].Id, null, 1, default);
-        Assert.Equal(ArticleMoveStatus.Archived, blocked.Status);
+        Assert.Equal(ArticleStructureResultStatus.Archived, blocked.Status);
     }
 
     [Theory]
@@ -82,8 +82,8 @@ public sealed partial class ArticleServiceTests
         var results = await Task.WhenAll(
             first.MoveAsync(workspace, a.Id, b.Id, 1, default),
             second.MoveAsync(workspace, b.Id, a.Id, 1, default));
-        var winner = Assert.Single(results, result => result.Status == ArticleMoveStatus.Moved).Article!;
-        Assert.Single(results, result => result.Status == ArticleMoveStatus.HierarchyConflict);
+        var winner = Assert.Single(results, result => result.Status == ArticleStructureResultStatus.Success).Article!;
+        Assert.Single(results, result => result.Status == ArticleStructureResultStatus.HierarchyConflict);
 
         var audit = Assert.Single(await db.ArticleStructureChanges.AsNoTracking().ToListAsync());
         Assert.Equal(winner.Id, audit.NodeId);
@@ -117,7 +117,7 @@ public sealed partial class ArticleServiceTests
         var move = moves.MoveAsync(workspace, node.Id, parent.Id, 1, default);
         var edit = editor.UpdateAsync(workspace, node.Id, 1, "Edited", "New");
         await Task.WhenAll(move, edit);
-        Assert.Equal(ArticleMoveStatus.Moved, (await move).Status);
+        Assert.Equal(ArticleStructureResultStatus.Success, (await move).Status);
         Assert.Equal(ArticleResultStatus.Updated, (await edit).Status);
         var combined = (await seed.GetAsync(workspace, node.Id)).Article!;
         Assert.Equal(parent.Id, combined.ParentId);
@@ -141,7 +141,7 @@ public sealed partial class ArticleServiceTests
         var child = (await articles.CreateAsync(workspace, "Child", "Original", parent.Id)).Article!;
 
         using var cancellation = new CancellationTokenSource();
-        await using var writer = database.CreateContext(new CancelMoveAudit(cancellation));
+        await using var writer = database.CreateContext(new CancelStructureAudit(cancellation));
         var service = new ArticleHierarchyService(writer, TimeProvider.System);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             service.MoveAsync(workspace, child.Id, null, 1, cancellation.Token));
@@ -152,7 +152,7 @@ public sealed partial class ArticleServiceTests
         Assert.Empty(await db.ArticleStructureChanges.AsNoTracking().ToListAsync());
 
         var retry = await service.MoveAsync(workspace, child.Id, null, 1, default);
-        Assert.Equal(ArticleMoveStatus.Moved, retry.Status);
+        Assert.Equal(ArticleStructureResultStatus.Success, retry.Status);
         Assert.Equal(2, retry.Article!.StructureVersion);
         Assert.Single(await db.ArticleStructureChanges.AsNoTracking().ToListAsync());
     }
@@ -163,7 +163,7 @@ public sealed partial class ArticleServiceTests
             await new WorkspaceService(db, new StubActorContext(ownerId, workspaceId), TimeProvider.System)
                 .AuthorizeSelectionAsync(workspaceId));
 
-    private sealed class CancelMoveAudit(CancellationTokenSource source) : SaveChangesInterceptor
+    private sealed class CancelStructureAudit(CancellationTokenSource source) : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)

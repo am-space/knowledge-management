@@ -50,8 +50,16 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.PostgreSql
                     b.Property<Guid?>("PreviousParentId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("PreviousStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<int>("PreviousVersion")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.HasKey("WorkspaceId", "NodeId", "Version");
 

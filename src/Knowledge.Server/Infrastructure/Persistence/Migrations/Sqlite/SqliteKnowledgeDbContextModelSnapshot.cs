@@ -45,8 +45,16 @@ namespace Knowledge.Server.Infrastructure.Persistence.Migrations.Sqlite
                     b.Property<Guid?>("PreviousParentId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PreviousStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("PreviousVersion")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(30)
+                        .HasColumnType("TEXT");
 
                     b.HasKey("WorkspaceId", "NodeId", "Version");
 

@@ -1,10 +1,52 @@
 using Knowledge.Server.Knowledge.Domain;
+using Knowledge.Server.Knowledge.Features;
 using Microsoft.EntityFrameworkCore;
 
 namespace Knowledge.Server.Infrastructure.Persistence;
 
 internal static class ArticleHierarchyQueries
 {
+    // The outer query supplies a workspace-scoped Article as n. A path is visible only
+    // when it reaches a root through active Articles with committed revisions.
+    internal const string ActivePath = """
+        (n."Type" = 'Article' AND n."Status" = 'Active' AND n."CurrentRevisionId" IS NOT NULL AND EXISTS (
+            WITH RECURSIVE next_ancestor("Id") AS (
+                SELECT n."ParentId"
+                UNION
+                SELECT parent."ParentId"
+                FROM next_ancestor
+                JOIN "KnowledgeNodes" AS parent
+                  ON parent."WorkspaceId" = n."WorkspaceId" AND parent."Id" = next_ancestor."Id"
+                WHERE parent."Type" = 'Article' AND parent."Status" = 'Active'
+                  AND parent."CurrentRevisionId" IS NOT NULL
+            )
+            SELECT 1 FROM next_ancestor WHERE "Id" IS NULL
+        ))
+        """;
+
+    public static IQueryable<KnowledgeNode> ActiveArticle(KnowledgeDbContext dbContext, Guid workspaceId, Guid nodeId)
+    {
+        const string sql = $$"""
+            SELECT n.* FROM "KnowledgeNodes" AS n
+            WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND {{ActivePath}}
+            """;
+        return dbContext.KnowledgeNodes.FromSqlRaw(sql, workspaceId, nodeId);
+    }
+
+    public static Task<ArticleRecoveryState?> ReadRecoveryStateAsync(
+        KnowledgeDbContext dbContext, Guid workspaceId, Guid nodeId, CancellationToken cancellationToken)
+    {
+        const string sql = $$"""
+            SELECT n."Id", n."WorkspaceId", n."ParentId", lower(n."Status") AS "Status", n."StructureVersion",
+                   CASE WHEN {{ActivePath}} THEN 'active' ELSE 'archived' END AS "EffectiveStatus"
+            FROM "KnowledgeNodes" AS n
+            WHERE n."WorkspaceId" = {0} AND n."Id" = {1} AND n."Type" = 'Article'
+              AND n."CurrentRevisionId" IS NOT NULL
+            """;
+        return dbContext.Database.SqlQueryRaw<ArticleRecoveryState>(sql, workspaceId, nodeId)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     // UNION visits each node only once, including if stored data contains a cycle.
     private const string Lineage = """
         WITH RECURSIVE lineage AS (

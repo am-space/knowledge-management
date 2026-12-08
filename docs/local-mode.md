@@ -111,6 +111,11 @@ to find current Article titles and Markdown and return their matching revision I
 ancestor paths and validate audited moves. Indexed relational tables for graph relations remain
 planned.
 
+The [archive and recovery routes](knowledge-contracts.md#archive-and-restore) hide archived
+branches from navigation, search, and ordinary content access. The workspace owner can discover
+those branches in the recovery API and restore them with their Article IDs and revision history
+intact.
+
 Local vector search is not part of the accepted initial profile. The application must expose search
 capabilities explicitly so callers can omit semantic similarity when it is unavailable. A local
 vector extension or in-process index requires a later decision and representative benchmarks.

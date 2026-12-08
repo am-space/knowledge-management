@@ -196,10 +196,14 @@ public sealed partial class ArticleEndpointTests
                 await client.GetAsync($"{path}?parentId={articleId:D}"),
                 await client.GetAsync($"{path}/{articleId:D}"),
                 await client.GetAsync($"{path}/{articleId:D}/context"),
+                await client.GetAsync($"{path}/{articleId:D}/recovery"),
+                await client.GetAsync($"{path}/recovery"),
                 await client.PostAsJsonAsync(path, create),
                 await client.PutAsJsonAsync($"{path}/{articleId:D}", update),
                 await client.PutAsJsonAsync($"{path}/{articleId:D}/parent",
                     new { parentId = (Guid?)null, expectedStructureVersion = 1 }),
+                await client.PutAsJsonAsync($"{path}/{articleId:D}/status",
+                    new { status = "archived", expectedStructureVersion = 1 }),
             })
             {
                 var problem = await AssertProblemAsync(response, HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");

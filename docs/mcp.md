@@ -92,6 +92,10 @@ The [hierarchy context contract](knowledge-contracts.md#move-and-hierarchy) desc
 application result for the upcoming `get_context` tool. Its ancestors are workspace-scoped,
 exclude the subject, and come from one committed read. A root has an empty list.
 
+Local MCP content tools follow the [archive visibility rules](knowledge-contracts.md#archive-and-restore).
+An archived Article or descendant is unavailable to get and update, and cannot be selected as a
+parent for create. The workspace owner manages archive and recovery through scoped HTTP.
+
 ## Tool errors
 
 Known tool failures set `isError: true` and return a problem object in `structuredContent` and

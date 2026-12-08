@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Knowledge.Server.Common;
+using Knowledge.Server.Knowledge.Domain;
 using Knowledge.Server.Knowledge.Features;
 using Knowledge.Server.Search.Features;
 using Knowledge.Server.Workspaces.Features;
@@ -18,9 +20,12 @@ internal static class ScopedArticleEndpoints
         articles.MapGet("/", ListAsync);
         articles.MapPost("/", CreateAsync);
         articles.MapGet("/search", SearchAsync);
+        articles.MapGet("/recovery", ListRecoveryAsync);
         articles.MapGet("/{id}", GetAsync);
         articles.MapGet("/{id}/context", GetContextAsync);
+        articles.MapGet("/{id}/recovery", GetRecoveryStateAsync);
         articles.MapPut("/{id}/parent", MoveAsync);
+        articles.MapPut("/{id}/status", SetStatusAsync);
         articles.MapGet("/{id}/revisions/{revisionId}", GetRevisionAsync);
         articles.MapPut("/{id}", UpdateAsync);
     }
@@ -47,9 +52,22 @@ internal static class ScopedArticleEndpoints
         return await next(invocation);
     }
 
-    private static async Task<IResult> ListAsync(
+    private static Task<IResult> ListAsync(
         ArticleService service,
         HttpContext context,
+        CancellationToken cancellationToken) =>
+        ReadListAsync(service, context, includeArchived: false, cancellationToken);
+
+    private static Task<IResult> ListRecoveryAsync(
+        ArticleService service,
+        HttpContext context,
+        CancellationToken cancellationToken) =>
+        ReadListAsync(service, context, includeArchived: true, cancellationToken);
+
+    private static async Task<IResult> ReadListAsync(
+        ArticleService service,
+        HttpContext context,
+        bool includeArchived,
         CancellationToken cancellationToken)
     {
         var query = context.Request.Query;
@@ -93,16 +111,14 @@ internal static class ScopedArticleEndpoints
             return ArticleProblems.Validation(context, errors);
         }
 
-        var result = await service.ListAsync(
-            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
-            parentId,
-            pageSize,
-            cursor,
-            cancellationToken);
+        var workspace = context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>();
+        var result = includeArchived
+            ? await service.ListRecoveryAsync(workspace, parentId, pageSize, cursor, cancellationToken)
+            : await service.ListAsync(workspace, parentId, pageSize, cursor, cancellationToken);
         return result.Status switch
         {
             ArticleResultStatus.Found => Results.Ok(new ArticlePageResponse(
-                result.Page!.Items.Select(ArticleSummaryResponse.From).ToList(),
+                result.Page!.Items.Select(item => ArticleSummaryResponse.From(item, includeArchived)).ToList(),
                 result.Page.NextCursor)),
             ArticleResultStatus.NotFound => ArticleProblems.NotFound(context),
             ArticleResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
@@ -315,18 +331,64 @@ internal static class ScopedArticleEndpoints
         var result = await service.MoveAsync(
             context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
             articleId, parentId, request.ExpectedStructureVersion, cancellationToken);
-        return result.Status switch
-        {
-            ArticleMoveStatus.Moved => Results.Ok(result.Article),
-            ArticleMoveStatus.NotFound => ArticleProblems.NotFound(context),
-            ArticleMoveStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
-            ArticleMoveStatus.StructureConflict => ArticleProblems.StructureConflict(
-                context, result.CurrentStructureVersion!.Value),
-            ArticleMoveStatus.HierarchyConflict => ArticleProblems.HierarchyConflict(context),
-            ArticleMoveStatus.Archived => ArticleProblems.Archived(context),
-            _ => throw new InvalidOperationException($"Unexpected Article move result: {result.Status}."),
-        };
+        return StructureResponse(context, result);
     }
+
+    private static async Task<IResult> GetRecoveryStateAsync(
+        string id,
+        ArticleHierarchyService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        var recovery = await service.GetRecoveryStateAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(), articleId, cancellationToken);
+        return recovery is null ? ArticleProblems.NotFound(context) : Results.Ok(recovery);
+    }
+
+    private static async Task<IResult> SetStatusAsync(
+        string id,
+        ScopedStatusArticleRequest request,
+        ArticleHierarchyService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!ArticleEndpoints.TryParseCanonicalId(id, out var articleId))
+        {
+            return InvalidId(context, "id", "Article");
+        }
+
+        if (request.Status is not ("active" or "archived"))
+        {
+            return ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["status"] = ["Status must be active or archived."],
+            });
+        }
+
+        var status = request.Status == "archived" ? KnowledgeNodeStatus.Archived : KnowledgeNodeStatus.Active;
+        var result = await service.SetStatusAsync(
+            context.Features.GetRequiredFeature<AuthorizedWorkspaceContext>(),
+            articleId, status, request.ExpectedStructureVersion, cancellationToken);
+        return StructureResponse(context, result);
+    }
+
+    private static IResult StructureResponse(HttpContext context, ArticleStructureResult result) =>
+        result.Status switch
+        {
+            ArticleStructureResultStatus.Success => Results.Ok(result.Article),
+            ArticleStructureResultStatus.NotFound => ArticleProblems.NotFound(context),
+            ArticleStructureResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
+            ArticleStructureResultStatus.StructureConflict => ArticleProblems.StructureConflict(
+                context, result.CurrentStructureVersion!.Value),
+            ArticleStructureResultStatus.HierarchyConflict => ArticleProblems.HierarchyConflict(context),
+            ArticleStructureResultStatus.Archived => ArticleProblems.Archived(context),
+            _ => throw new InvalidOperationException($"Unexpected Article structure result: {result.Status}."),
+        };
 
     private static IResult InvalidId(HttpContext context, string field, string name) =>
         ArticleProblems.Validation(context, new Dictionary<string, string[]>(StringComparer.Ordinal)
@@ -341,6 +403,8 @@ internal static class ScopedArticleEndpoints
 
     private sealed record ScopedMoveArticleRequest(int ExpectedStructureVersion, JsonElement ParentId);
 
+    private sealed record ScopedStatusArticleRequest(int ExpectedStructureVersion, string? Status);
+
     private sealed record ArticleSummaryResponse(
         Guid Id,
         Guid WorkspaceId,
@@ -350,11 +414,16 @@ internal static class ScopedArticleEndpoints
         DateTime CreatedAt,
         Guid CurrentRevisionId,
         int CurrentRevisionVersion,
-        bool HasChildren)
+        bool HasChildren,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Status,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EffectiveStatus,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? StructureVersion)
     {
-        public static ArticleSummaryResponse From(ArticleSummary summary) => new(
+        public static ArticleSummaryResponse From(ArticleSummary summary, bool includeArchived) => new(
             summary.Id, summary.WorkspaceId, summary.ParentId, "article", summary.Title, summary.CreatedAt.UtcDateTime,
-            summary.CurrentRevisionId, summary.CurrentRevisionVersion, summary.HasChildren);
+            summary.CurrentRevisionId, summary.CurrentRevisionVersion, summary.HasChildren,
+            includeArchived ? summary.Status : null, includeArchived ? summary.EffectiveStatus : null,
+            includeArchived ? summary.StructureVersion : null);
     }
 
     private sealed record ArticlePageResponse(IReadOnlyList<ArticleSummaryResponse> Items, string? NextCursor);

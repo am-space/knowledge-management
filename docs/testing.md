@@ -68,8 +68,10 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Scoped ancestor paths, audited moves including moves to root, token conflicts, unavailable destinations, and rollback on audit failure | `ArticleEndpointTests.HierarchyRoutes_MoveAuditAndContextFollowTheAuthorizedWorkspace` on both providers |
 | Ancestor limit and full-depth cycle check, archive eligibility, competing moves, concurrent content edits, and pre-commit cancellation | `ArticleServiceTests.Hierarchy_*` on both providers |
 | Hierarchy upgrade preserves root and nested provenance, revision pointers, and subsequent search projection updates | `KnowledgeMigrationTests` on both providers |
+| Archive and restore visibility across navigation, search, revision reads, and legacy HTTP. Includes owner-scoped recovery, checked versions, audit, and rollback | `ArticleEndpointTests.ArchiveRoutes_HideTheBranchAndRecoverOnlyEffectivelyActiveArticles` on both providers |
+| Both commit orders for archive versus edits or child creation, competing moves, and cancellation | `ArticleServiceTests.Archive_*` on both providers |
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
-| MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
+| MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, archive visibility, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
 | MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
