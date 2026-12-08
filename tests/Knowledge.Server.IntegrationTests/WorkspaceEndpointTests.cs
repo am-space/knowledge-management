@@ -108,6 +108,94 @@ public sealed class WorkspaceEndpointTests
     }
 
     [Fact]
+    public async Task WorkspaceExport_ReportsMissingCurrentRevisionWithoutSendingAnAttachment()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}";
+        using var created = await client.PostAsJsonAsync($"{path}/articles", new
+        {
+            title = "Incomplete article",
+            contentMarkdown = "Private draft",
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var article = await ReadJsonAsync(created);
+        var articleId = article.RootElement.GetProperty("id").GetGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = NULL
+                WHERE "Id" = {articleId} AND "WorkspaceId" = {workspaceId}
+                """);
+        }
+
+        using var response = await client.GetAsync($"{path}/export");
+        using var problem = await AssertProblemAsync(response, HttpStatusCode.Conflict,
+            "urn:knowledge:problem:workspace-export-incomplete");
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.Equal("An Article is missing its current revision.", problem.RootElement.GetProperty("detail").GetString());
+        Assert.Equal(articleId, problem.RootElement.GetProperty("articleId").GetGuid());
+        Assert.DoesNotContain("Private draft", problem.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkspaceExport_ReportsHierarchyReferencesToAnUnsupportedNode(bool historicReferenceOnly)
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}";
+        using var createdParent = await client.PostAsJsonAsync($"{path}/articles", new { title = "Parent", contentMarkdown = "" });
+        Assert.Equal(HttpStatusCode.Created, createdParent.StatusCode);
+        using var parent = await ReadJsonAsync(createdParent);
+        var parentId = parent.RootElement.GetProperty("id").GetGuid();
+        using var createdChild = await client.PostAsJsonAsync($"{path}/articles", new
+        {
+            title = "Child",
+            contentMarkdown = "",
+            parentId = historicReferenceOnly ? (Guid?)null : parentId,
+        });
+        Assert.Equal(HttpStatusCode.Created, createdChild.StatusCode);
+        using var child = await ReadJsonAsync(createdChild);
+        var childId = child.RootElement.GetProperty("id").GetGuid();
+        if (historicReferenceOnly)
+        {
+            var parentPath = $"{path}/articles/{childId:D}/parent";
+            using var moveUnderParent = await client.PutAsJsonAsync(parentPath, new { parentId, expectedStructureVersion = 1 });
+            Assert.Equal(HttpStatusCode.OK, moveUnderParent.StatusCode);
+            using var moveToRoot = await client.PutAsJsonAsync(parentPath, new
+            {
+                parentId = (Guid?)null,
+                expectedStructureVersion = 2,
+            });
+            Assert.Equal(HttpStatusCode.OK, moveToRoot.StatusCode);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "Type" = 'Folder'
+                WHERE "Id" = {parentId} AND "WorkspaceId" = {workspaceId}
+                """);
+        }
+
+        using var response = await client.GetAsync($"{path}/export");
+        using var problem = await AssertProblemAsync(response, HttpStatusCode.Conflict,
+            "urn:knowledge:problem:workspace-export-incomplete");
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.Equal("An Article's hierarchy or structure history references a node outside the export.",
+            problem.RootElement.GetProperty("detail").GetString());
+        Assert.Equal(childId, problem.RootElement.GetProperty("articleId").GetGuid());
+    }
+
+    [Fact]
     public async Task WorkspaceRoutes_DenyNonownersWithoutDisclosingWorkspace()
     {
         await using var factory = new WorkspaceApiFactory();

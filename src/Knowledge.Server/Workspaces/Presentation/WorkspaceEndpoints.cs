@@ -18,7 +18,8 @@ public static class WorkspaceEndpoints
             .Produces<WorkspaceExportDocument>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         return endpoints;
     }
 
@@ -129,14 +130,19 @@ public static class WorkspaceEndpoints
             return InvalidId(context);
         }
 
-        var export = await service.ExportAsync(id, cancellationToken);
-        if (export is null)
+        var result = await service.ExportAsync(id, cancellationToken);
+        if (result.Failure is { } failure)
+        {
+            return WorkspaceProblems.IncompleteExport(context, failure);
+        }
+
+        if (result.Document is null)
         {
             return WorkspaceProblems.NotFound(context);
         }
 
         context.Response.Headers.ContentDisposition = $"attachment; filename=\"workspace-{id:D}.json\"";
-        return Results.Ok(export);
+        return Results.Ok(result.Document);
     }
 
     private static IResult InvalidId(HttpContext context) => ArticleProblems.Validation(

@@ -51,7 +51,9 @@ public sealed partial class WorkspaceServiceTests
             "Foreign content", "Private Markdown", other.Id, createdAt);
         var foreignTarget = KnowledgeNode.CreateArticle(Guid.NewGuid(), foreignId, Guid.NewGuid(),
             "Foreign target", "Private reference", other.Id, createdAt);
-        db.KnowledgeNodes.AddRange(originalParent, archiveRoot, child, foreign, foreignTarget);
+        var folder = KnowledgeNode.CreateArticle(Guid.NewGuid(), workspaceId, Guid.NewGuid(),
+            "Unsupported folder", "Folder text", owner.Id, createdAt);
+        db.KnowledgeNodes.AddRange(originalParent, archiveRoot, child, foreign, foreignTarget, folder);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
@@ -76,11 +78,20 @@ public sealed partial class WorkspaceServiceTests
         var symmetric = Assert.IsType<ArticleRelation>((await relations.CreateAsync(
             scope, archiveRoot.Id, originalParent.Id, "relates_to", default)).Relation);
         Assert.Equal(ArticleRelationResultStatus.Success, await relations.RemoveAsync(scope, symmetric.Id, default));
+        Assert.Equal(ArticleRelationResultStatus.Success,
+            (await relations.CreateAsync(scope, folder.Id, originalParent.Id, "depends_on", default)).Status);
+        Assert.Equal(ArticleRelationResultStatus.Success,
+            (await relations.CreateAsync(scope, originalParent.Id, folder.Id, "supersedes", default)).Status);
+        Assert.Equal(ArticleStructureResultStatus.Success,
+            (await hierarchies.SetStatusAsync(scope, folder.Id, KnowledgeNodeStatus.Archived, 1, default)).Status);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "KnowledgeNodes" SET "Type" = 'Folder' WHERE "Id" = {folder.Id} AND "WorkspaceId" = {workspaceId}
+            """);
         Assert.Equal(ArticleStructureResultStatus.Success,
             (await hierarchies.SetStatusAsync(scope, archiveRoot.Id, KnowledgeNodeStatus.Archived, 1, default)).Status);
         Assert.Equal(ArticleResultStatus.NotFound, (await articles.GetAsync(scope, child.Id)).Status);
 
-        var export = Assert.IsType<WorkspaceExportDocument>(await service.ExportAsync(workspaceId));
+        var export = Assert.IsType<WorkspaceExportDocument>((await service.ExportAsync(workspaceId)).Document);
         Assert.Equal(1, export.FormatVersion);
         Assert.Equal(new WorkspaceExportMetadata(workspaceId, "Selected", createdAt.UtcDateTime, owner.Id), export.Workspace);
         Assert.Equal(new[]
@@ -115,14 +126,22 @@ public sealed partial class WorkspaceServiceTests
             new WorkspaceExportRelation(symmetric.Id, symmetric.SourceId, symmetric.TargetId, "relates_to",
                 changedAt.UtcDateTime, owner.Id, changedAt.UtcDateTime, owner.Id),
         }.OrderBy(relation => relation.Id), export.Relations);
+        var articleIds = export.Articles.Select(article => article.Id).ToHashSet();
+        Assert.All(export.Revisions, revision => Assert.Contains(revision.NodeId, articleIds));
+        Assert.All(export.StructureChanges, change => Assert.Contains(change.NodeId, articleIds));
+        Assert.All(export.Relations, relation =>
+        {
+            Assert.Contains(relation.SourceId, articleIds);
+            Assert.Contains(relation.TargetId, articleIds);
+        });
 
-        var empty = Assert.IsType<WorkspaceExportDocument>(await service.ExportAsync(defaultId));
+        var empty = Assert.IsType<WorkspaceExportDocument>((await service.ExportAsync(defaultId)).Document);
         Assert.Empty(empty.Articles);
         Assert.Empty(empty.Revisions);
         Assert.Empty(empty.StructureChanges);
         Assert.Empty(empty.Relations);
-        Assert.Null(await service.ExportAsync(foreignId));
-        Assert.Null(await service.ExportAsync(Guid.NewGuid()));
+        Assert.Equal(new WorkspaceExportResult(), await service.ExportAsync(foreignId));
+        Assert.Equal(new WorkspaceExportResult(), await service.ExportAsync(Guid.NewGuid()));
     }
 
     [Theory]
@@ -159,13 +178,13 @@ public sealed partial class WorkspaceServiceTests
         await using var readContext = database.CreateContext(overlap);
         var reader = new WorkspaceService(readContext, actor, clock);
 
-        var first = Assert.IsType<WorkspaceExportDocument>(await reader.ExportAsync(workspace.Id, timeout.Token));
+        var first = Assert.IsType<WorkspaceExportDocument>((await reader.ExportAsync(workspace.Id, timeout.Token)).Document);
         Assert.True(overlap.Committed);
         Assert.Equal("Before", first.Workspace.Name);
         Assert.Equal(article.CurrentRevision.Id, Assert.Single(first.Articles).CurrentRevisionId);
         Assert.Equal("Before", Assert.Single(first.Revisions).ContentMarkdown);
 
-        var second = Assert.IsType<WorkspaceExportDocument>(await reader.ExportAsync(workspace.Id, timeout.Token));
+        var second = Assert.IsType<WorkspaceExportDocument>((await reader.ExportAsync(workspace.Id, timeout.Token)).Document);
         Assert.Equal("After", second.Workspace.Name);
         Assert.Equal([1, 2], second.Revisions.Select(revision => revision.Version));
         Assert.Equal("After", second.Revisions[^1].ContentMarkdown);

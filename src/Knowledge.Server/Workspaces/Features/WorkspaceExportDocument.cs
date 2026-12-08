@@ -1,5 +1,13 @@
 namespace Knowledge.Server.Workspaces.Features;
 
+internal sealed record WorkspaceExportResult(
+    WorkspaceExportDocument? Document = null,
+    WorkspaceExportFailure? Failure = null);
+
+internal sealed record WorkspaceExportFailure(Guid ArticleId, WorkspaceExportFailureReason Reason);
+
+internal enum WorkspaceExportFailureReason { MissingCurrentRevision, MissingHierarchyReference }
+
 public sealed record WorkspaceExportDocument(
     int FormatVersion,
     WorkspaceExportMetadata Workspace,

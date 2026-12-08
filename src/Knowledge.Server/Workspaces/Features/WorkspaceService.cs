@@ -124,7 +124,7 @@ public sealed class WorkspaceService(
         CancellationToken cancellationToken = default) =>
         await FindOwnedWorkspaceAsync(workspaceId, GetActorId(), cancellationToken);
 
-    public Task<WorkspaceExportDocument?> ExportAsync(
+    internal Task<WorkspaceExportResult> ExportAsync(
         Guid workspaceId,
         CancellationToken cancellationToken = default)
     {
