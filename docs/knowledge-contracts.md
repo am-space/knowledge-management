@@ -415,10 +415,9 @@ Both routes use the scoped workspace authorization rules above. Invalid or repea
 parameters return the standard `400` Problem Details response with entries in `errors.q`,
 `errors.pageSize`, or `errors.cursor`.
 
-The web search surface uses this HTTP page and its continuation. When the `search_knowledge` MCP
-adapter is added, its arguments are `q`, optional `pageSize`, and optional `cursor`. Its structured
-success page uses the same fields. The MCP host supplies the authorized workspace, and validation
-uses the local MCP error envelope.
+The web search surface and MCP `search_knowledge` share this page and its continuation. The MCP
+host supplies the authorized workspace and returns validation failures in the local MCP error
+envelope. [MCP tool schemas](mcp.md#tool-schemas)
 
 Responses expose only the documented workspace, scoped Article, summary, page, and error fields.
 Validation messages describe the rule without echoing names, content, or cursors. Extend the shipped
@@ -488,8 +487,8 @@ The web comparison can pair exact revisions by ID and use the current Article ve
 restore. On conflict, refresh the current Article before offering a new restore attempt. A
 successful restore returns the new current revision for the editor and history refresh. The
 shared application service exposes `ListRevisionsAsync`, `GetRevisionAsync`, and
-`RestoreRevisionAsync` for callers with trusted, authorized workspace context. This is the history
-and exact-read behavior for the planned MCP history tool.
+`RestoreRevisionAsync` for callers with trusted, authorized workspace context. MCP `get_history`
+uses the same listing operation and revision objects. [MCP tool schemas](mcp.md#tool-schemas)
 
 ## Article structure and relation contracts
 
@@ -564,8 +563,8 @@ current revision, all within `article.workspaceId`. A root yields an empty array
 from farthest returned ancestor to direct parent. When `hasMoreAncestors` is true, request context
 for the first returned ancestor to continue toward the root. Each request reads one
 committed view. Missing, foreign, or effectively archived subjects all return
-`404 article-not-found`. The future `get_context` MCP tool can use this application result
-with the workspace bound by its host.
+`404 article-not-found`. MCP `get_context` uses the same application result with the workspace
+bound by its host. [MCP tool schemas](mcp.md#tool-schemas)
 
 | Move result | HTTP status and problem type |
 | --- | --- |
@@ -683,3 +682,6 @@ refresh from the first page to become visible.
 | 409 | `relation-conflict` with `reason` set to `duplicate` or `cycle` |
 
 Problem Details types use the `urn:knowledge:problem:` prefix.
+
+MCP `link_knowledge` and `get_related_knowledge` use the same creation and listing services and
+return the same relation objects and conflict reasons. [MCP tool schemas](mcp.md#tool-schemas)

@@ -1,9 +1,7 @@
 # Local MCP
 
-The local SQLite server exposes three Article tools over Streamable HTTP at `/mcp`. MCP, the
+The local SQLite server exposes eight Article tools over Streamable HTTP at `/mcp`. MCP, the
 HTTP API, and the web editor share one application process and one SQLite database.
-The [Article search contract](knowledge-contracts.md#workspace-article-search) defines the arguments
-and response page for the planned `search_knowledge` tool.
 
 ## Connect a client
 
@@ -23,7 +21,10 @@ the repository root `.mcp.json`.
     "local-knowledge": {
       "type": "http",
       "url": "http://127.0.0.1:5080/mcp",
-      "tools": ["create_knowledge", "get_knowledge", "update_knowledge"]
+      "tools": [
+        "create_knowledge", "get_knowledge", "update_knowledge", "search_knowledge",
+        "get_context", "link_knowledge", "get_related_knowledge", "get_history"
+      ]
     }
   }
 }
@@ -55,7 +56,8 @@ the server with a different value changes its MCP workspace. Web selections appl
 requests independently.
 
 Each tool call checks the configured workspace against the local owner's current membership. An
-absent or unowned selection returns `workspace-not-found`. Calls accept Article and parent IDs.
+absent or unowned selection returns `workspace-not-found`. Calls can accept Article IDs for
+the subject, parent, or target as specified below.
 Workspace IDs, actor IDs, and database settings belong to server configuration and trusted host
 context. Explicit scope is enforced in the Article queries.
 
@@ -75,6 +77,11 @@ rejects undeclared arguments.
 | `create_knowledge` | `title` string, `contentMarkdown` string | `parentId` UUID string or null. Omit it or use null for a root. |
 | `get_knowledge` | `id` UUID string | |
 | `update_knowledge` | `id` UUID string, `expectedRevisionVersion` positive integer, `title` string, `contentMarkdown` string | |
+| `search_knowledge` | `q` string, with a letter or number in at most 200 UTF-16 code units | `pageSize` integer, `cursor` string or null |
+| `get_context` | `id` UUID string | |
+| `link_knowledge` | `id` source Article UUID string, `targetId` Article UUID string, `type` string (`relates_to`, `depends_on`, or `supersedes`) | |
+| `get_related_knowledge` | `id` UUID string | `pageSize` integer, `cursor` string or null |
+| `get_history` | `id` UUID string | `pageSize` integer, `cursor` string or null |
 
 Supply UUIDs in lowercase hyphenated form. Titles and Markdown follow the
 [Article application rules](knowledge-contracts.md#application-operations). Markdown can be
@@ -82,19 +89,29 @@ empty and round-trips exactly, including line endings and trailing whitespace. T
 Article, pass the `currentRevision.version` you read as `expectedRevisionVersion`. The update
 appends a revision and preserves the Article ID, parent, and history.
 
-Each successful call returns the same
-[Article representation](knowledge-contracts.md#move-and-hierarchy) as the scoped HTTP API,
-including `workspaceId`, nullable `parentId`, `status`, and `structureVersion`. The Article is available in
-`structuredContent` and as JSON in the first `content` text block. Both include the exact current
-Markdown and current revision's ID, version, title, and provenance.
+### Successful results
 
-The [hierarchy context contract](knowledge-contracts.md#move-and-hierarchy) describes the
-application result for the upcoming `get_context` tool. Its ancestors are workspace-scoped,
-exclude the subject, and come from one committed read. A root has an empty list.
+The result is available in `structuredContent` and as JSON in the first `content` text block.
+The payload matches the scoped HTTP response body for the same operation.
 
-Local MCP content tools follow the [archive visibility rules](knowledge-contracts.md#archive-and-restore).
-An archived Article or descendant is unavailable to get and update, and cannot be selected as a
-parent for create. The workspace owner manages archive and recovery through scoped HTTP.
+| Tool | Result |
+| --- | --- |
+| `create_knowledge`, `get_knowledge`, `update_knowledge` | Article with `id`, `workspaceId`, nullable `parentId`, `type`, `status`, `structureVersion`, `createdAt`, `createdBy`, and the exact `currentRevision`. [Article contract](knowledge-contracts.md#move-and-hierarchy) |
+| `search_knowledge` | Page of current matches with `id` (Article ID), `workspaceId`, `title`, `revisionId`, `revisionVersion`, and `excerpt`. Title matches for all terms come first, and equal ranks are ordered by Article ID. Use the Article and revision IDs to locate the exact content even after a later edit. [Search contract](knowledge-contracts.md#workspace-article-search) |
+| `get_context` | `article` (`id`, `workspaceId`, `parentId`, `status`, `structureVersion`), `ancestors` (entries with `id`, `parentId`, `title`), and `hasMoreAncestors`. A root has no ancestors. The closest 100 ancestors are ordered from farthest returned to direct parent. If truncated, request context for the first returned ancestor to continue toward the root. [Context contract](knowledge-contracts.md#move-and-hierarchy) |
+| `link_knowledge` | Relation with `id` (relation ID), `workspaceId`, `sourceId`, `targetId`, `type`, `direction`, `createdAt`, and `createdBy`. A directed relation is `outgoing` from the supplied source. The stored endpoints of a symmetric relation use canonical ID order. [Relation contract](knowledge-contracts.md#typed-relations) |
+| `get_related_knowledge` | Page of the same relation objects, ordered by creation time then relation ID, ascending. `direction` is relative to the requested Article and can be `outgoing`, `incoming`, or `undirected`. [Relation contract](knowledge-contracts.md#typed-relations) |
+| `get_history` | Page of immutable revisions, newest version first, including the current revision. Each revision has `id` (revision ID), `version`, `title`, exact `contentMarkdown`, `createdAt`, and `createdBy`. [Revision history contract](knowledge-contracts.md#article-revision-history) |
+
+Pages contain `items` and nullable `nextCursor`. The default `pageSize` is 50 and the valid range
+is 1–100. Pass a non-null `nextCursor` unchanged with the same tool, page size, and search query
+or Article ID. Each cursor is bound to the workspace and trusted actor, and every call checks
+current authorization. A null cursor marks the final page. Omit the cursor or pass null to refresh.
+
+Search omits archived branches. Context and history require an effectively active Article.
+A relation list requires an effectively active subject and omits links to archived branches.
+Link creation requires two active endpoints. Archive and recovery are available through scoped HTTP.
+[Archive visibility rules](knowledge-contracts.md#archive-and-restore)
 
 ## Tool errors
 
@@ -106,11 +123,15 @@ unknown tool names, and arguments that fail protocol input binding.
 | Problem suffix | Meaning | Extensions | Scoped HTTP equivalent |
 | --- | --- | --- | --- |
 | `validation` | Invalid Article values, identifier, or an unsupported argument | `errors`, a map of field names to arrays of messages | `400` |
-| `article-not-found` | The Article or requested parent is unavailable in the selected workspace | | `404` |
+| `article-not-found` | The requested Article, parent, or relation endpoint is unavailable in the selected workspace | | `404` |
 | `revision-conflict` | The saved current revision differs from the expected version | `currentRevisionVersion` | `409` |
+| `article-archived` | A link endpoint is effectively archived | | `409` |
+| `relation-conflict` | An equivalent live link already exists, or the directed link would create a cycle of its type | `reason` (`duplicate` or `cycle`) | `409` |
 | `workspace-not-found` | Configured workspace absent or unavailable to the local owner | | `404` |
 | `workspace-access-denied` | Trusted actor context unavailable | | `403` |
 | `unexpected` | An unexpected Article operation failure | | `500` |
 
-The client should read the latest Article and reconcile changes before trying another update after
-a conflict. Invalid calls and stale writes leave saved content unchanged.
+After a revision conflict, read the current Article and reconcile changes before trying another
+update. For a duplicate link, read the relation list to locate the existing edge. For a cycle,
+review the direction and relation type before attempting a different link. For an invalid cursor,
+restart from the first page with the intended query or Article ID.

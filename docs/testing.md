@@ -76,13 +76,15 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Typed cycle traversal, archive and restore, repeat removal, concurrent creates and archive, rollback, and database constraints | `ArticleServiceTests.Relations_*` on both providers |
 | SQLite relation-page ancestry seeks by workspace and parent ID on a freshly migrated database before `ANALYZE` | `ArticleServiceTests.Relations_SqlitePageSeeksEachAncestorByIdBeforeAnalyze` |
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
-| MCP discovery, tool schemas, root and child creation, exact Markdown, immutable revisions, HTTP result and error parity, archive visibility, and workspace isolation | `ArticleMcpTests` with the MCP client SDK over loopback Kestrel and SQLite |
+| Discovery of all eight MCP tools over loopback Kestrel, schema checks, and HTTP parity for Article edits, search excerpts and revision IDs, ancestor paths, relation directions and conflicts, and paginated revision history | `ArticleMcpTests.DiscoversAllToolsAndSharesTheArticleWorkflowWithHttp` on both providers |
+| MCP archive filtering, owned workspace selection, foreign IDs, scope arguments, membership changes, opt-in and loopback checks | `ArticleMcpTests` on the local host, with workspace authorization and Article visibility cases on both providers |
 | MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
 implement PostgreSQL row-level security. Legacy Article HTTP tests inject a trusted second workspace
 at the host boundary; legacy requests cannot choose a workspace. This is not hosted authentication
-coverage.
+coverage. The MCP provider tests inject PostgreSQL for application queries in the local test host.
+A separate startup test verifies that the local MCP endpoint requires SQLite.
 
 ## Milestone 2 contract and exit evidence
 

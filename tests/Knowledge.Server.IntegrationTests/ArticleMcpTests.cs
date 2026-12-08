@@ -15,28 +15,24 @@ using ModelContextProtocol.Protocol;
 
 namespace Knowledge.Server.IntegrationTests;
 
-public sealed class ArticleMcpTests
+public sealed partial class ArticleMcpTests
 {
-    [Fact]
-    public async Task DiscoversToolsAndSharesExactArticlesAndRevisionConflictsWithHttp()
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite)]
+    [InlineData(PersistenceProvider.PostgreSql)]
+    [Trait("Category", "PostgreSql")]
+    public async Task DiscoversAllToolsAndSharesTheArticleWorkflowWithHttp(PersistenceProvider provider)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var factory = new LocalMcpFactory();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        await using var factory = new LocalMcpFactory(articleProvider: provider);
         using var http = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync(timeout.Token);
         await using var mcp = await ConnectAsync(http, timeout.Token);
 
         var tools = await mcp.ListToolsAsync(cancellationToken: timeout.Token);
-        Assert.Equal(["create_knowledge", "get_knowledge", "update_knowledge"], tools.Select(tool => tool.Name).Order());
-        var create = Assert.Single(tools, tool => tool.Name == "create_knowledge");
-        var get = Assert.Single(tools, tool => tool.Name == "get_knowledge");
-        var update = Assert.Single(tools, tool => tool.Name == "update_knowledge");
-        AssertSchema(create, ["contentMarkdown", "parentId", "title"], ["contentMarkdown", "title"]);
-        AssertSchema(get, ["id"], ["id"]);
-        AssertSchema(update, ["contentMarkdown", "expectedRevisionVersion", "id", "title"],
-            ["contentMarkdown", "expectedRevisionVersion", "id", "title"]);
-        Assert.True(get.ProtocolTool.Annotations?.ReadOnlyHint);
+        AssertToolSchemas(tools);
 
-        var parent = ReadSuccess(await mcp.CallToolAsync(create.Name, new Dictionary<string, object?>
+        var parent = ReadSuccess(await mcp.CallToolAsync("create_knowledge", new Dictionary<string, object?>
         {
             ["title"] = "Root",
             ["contentMarkdown"] = "",
@@ -49,7 +45,7 @@ public sealed class ArticleMcpTests
 
         const string initialMarkdown = "# Initial\r\n\r\n- café  \r\n";
         const string editedMarkdown = "# Agent edit\n\n- Exact **Markdown**  \n";
-        var child = ReadSuccess(await mcp.CallToolAsync(create.Name, new Dictionary<string, object?>
+        var child = ReadSuccess(await mcp.CallToolAsync("create_knowledge", new Dictionary<string, object?>
         {
             ["title"] = " Child ",
             ["contentMarkdown"] = initialMarkdown,
@@ -64,7 +60,7 @@ public sealed class ArticleMcpTests
         Assert.Equal(initialMarkdown, Revision(child).GetProperty("contentMarkdown").GetString());
         Assert.True(JsonElement.DeepEquals(child, await http.GetFromJsonAsync<JsonElement>(childPath, timeout.Token)));
 
-        var read = ReadSuccess(await mcp.CallToolAsync(get.Name, new Dictionary<string, object?> { ["id"] = childId },
+        var read = ReadSuccess(await mcp.CallToolAsync("get_knowledge", new Dictionary<string, object?> { ["id"] = childId },
             cancellationToken: timeout.Token));
         Assert.True(JsonElement.DeepEquals(child, read));
 
@@ -75,7 +71,7 @@ public sealed class ArticleMcpTests
             ["title"] = "Edited Child",
             ["contentMarkdown"] = editedMarkdown,
         };
-        var edited = ReadSuccess(await mcp.CallToolAsync(update.Name, edit, cancellationToken: timeout.Token));
+        var edited = ReadSuccess(await mcp.CallToolAsync("update_knowledge", edit, cancellationToken: timeout.Token));
         Assert.Equal(childId, edited.GetProperty("id").GetGuid());
         Assert.Equal(parentId, edited.GetProperty("parentId").GetGuid());
         Assert.Equal(2, Revision(edited).GetProperty("version").GetInt32());
@@ -84,7 +80,7 @@ public sealed class ArticleMcpTests
         Assert.True(JsonElement.DeepEquals(edited, await http.GetFromJsonAsync<JsonElement>(childPath, timeout.Token)));
 
         edit["contentMarkdown"] = "Stale edit";
-        var stale = ReadError(await mcp.CallToolAsync(update.Name, edit, cancellationToken: timeout.Token), "revision-conflict");
+        var stale = ReadError(await mcp.CallToolAsync("update_knowledge", edit, cancellationToken: timeout.Token), "revision-conflict");
         using var staleHttp = await http.PutAsJsonAsync(childPath,
             new { title = "Edited Child", contentMarkdown = "Stale edit", expectedRevisionVersion = 1 }, timeout.Token);
         Assert.Equal(HttpStatusCode.Conflict, staleHttp.StatusCode);
@@ -94,31 +90,35 @@ public sealed class ArticleMcpTests
         Assert.Equal(2, stale.GetProperty("currentRevisionVersion").GetInt32());
 
         edit["expectedRevisionVersion"] = 0;
-        var invalid = ReadError(await mcp.CallToolAsync(update.Name, edit, cancellationToken: timeout.Token), "validation");
+        var invalid = ReadError(await mcp.CallToolAsync("update_knowledge", edit, cancellationToken: timeout.Token), "validation");
         using var invalidHttp = await http.PutAsJsonAsync(childPath, edit, timeout.Token);
         Assert.Equal(HttpStatusCode.BadRequest, invalidHttp.StatusCode);
         var validationProblem = await invalidHttp.Content.ReadFromJsonAsync<JsonElement>(timeout.Token);
         Assert.True(JsonElement.DeepEquals(validationProblem.GetProperty("errors"), invalid.GetProperty("errors")));
         Assert.True(JsonElement.DeepEquals(edited, await http.GetFromJsonAsync<JsonElement>(childPath, timeout.Token)));
 
+        var referenceId = await VerifyDiscoveryAsync(mcp, http, parent, child, edited, timeout.Token);
+
         var statusPath = $"/api/workspaces/{LocalWorkspaceContext.PersonalWorkspaceId:D}/articles/{parentId:D}/status";
         using var archive = await http.PutAsJsonAsync(statusPath, new { status = "archived", expectedStructureVersion = 1 },
             timeout.Token);
         Assert.Equal(HttpStatusCode.OK, archive.StatusCode);
-        ReadError(await mcp.CallToolAsync(get.Name, new Dictionary<string, object?> { ["id"] = childId },
+        ReadError(await mcp.CallToolAsync("get_knowledge", new Dictionary<string, object?> { ["id"] = childId },
             cancellationToken: timeout.Token), "article-not-found");
         edit["expectedRevisionVersion"] = 2;
-        ReadError(await mcp.CallToolAsync(update.Name, edit, cancellationToken: timeout.Token), "article-not-found");
-        ReadError(await mcp.CallToolAsync(create.Name, new Dictionary<string, object?>
+        ReadError(await mcp.CallToolAsync("update_knowledge", edit, cancellationToken: timeout.Token), "article-not-found");
+        ReadError(await mcp.CallToolAsync("create_knowledge", new Dictionary<string, object?>
         {
             ["title"] = "Hidden child",
             ["contentMarkdown"] = "",
             ["parentId"] = childId,
         }, cancellationToken: timeout.Token), "article-not-found");
+        await VerifyArchivedDiscoveryAsync(mcp, http, childId, referenceId, timeout.Token);
+
         using var restore = await http.PutAsJsonAsync(statusPath, new { status = "active", expectedStructureVersion = 2 },
             timeout.Token);
         Assert.Equal(HttpStatusCode.OK, restore.StatusCode);
-        var reopened = ReadSuccess(await mcp.CallToolAsync(get.Name, new Dictionary<string, object?> { ["id"] = childId },
+        var reopened = ReadSuccess(await mcp.CallToolAsync("get_knowledge", new Dictionary<string, object?> { ["id"] = childId },
             cancellationToken: timeout.Token));
         Assert.True(JsonElement.DeepEquals(edited, reopened));
 
@@ -140,14 +140,19 @@ public sealed class ArticleMcpTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AuthorizesTheConfiguredWorkspaceAndRejectsCrossWorkspaceCalls(bool workspaceIsOwned)
+    [InlineData(PersistenceProvider.Sqlite, true)]
+    [InlineData(PersistenceProvider.Sqlite, false)]
+    [InlineData(PersistenceProvider.PostgreSql, true)]
+    [InlineData(PersistenceProvider.PostgreSql, false)]
+    [Trait("Category", "PostgreSql")]
+    public async Task AuthorizesTheConfiguredWorkspaceAndRejectsCrossWorkspaceCalls(
+        PersistenceProvider provider, bool workspaceIsOwned)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var selectedWorkspace = Guid.NewGuid();
-        await using var factory = new LocalMcpFactory(workspaceId: selectedWorkspace);
+        await using var factory = new LocalMcpFactory(workspaceId: selectedWorkspace, articleProvider: provider);
         using var http = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync(timeout.Token);
         var otherWorkspace = LocalWorkspaceContext.PersonalWorkspaceId;
         var otherPath = $"/api/workspaces/{otherWorkspace:D}/articles";
         using var creation = await http.PostAsJsonAsync(otherPath,
@@ -180,6 +185,7 @@ public sealed class ArticleMcpTests
         if (!workspaceIsOwned)
         {
             Assert.True(JsonElement.DeepEquals(missing, ReadError(inSelectedWorkspace, "workspace-not-found")));
+            await VerifyDiscoveryWorkspaceDeniedAsync(mcp, otherId, timeout.Token);
             return;
         }
 
@@ -205,6 +211,18 @@ public sealed class ArticleMcpTests
         using var scopedRead = await http.GetAsync($"{selectedPath}/{otherId:D}", timeout.Token);
         Assert.Equal(HttpStatusCode.NotFound, scopedRead.StatusCode);
         Assert.True(JsonElement.DeepEquals(otherArticle, await http.GetFromJsonAsync<JsonElement>($"{otherPath}/{otherId:D}", timeout.Token)));
+
+        var selectedId = scopedRoot.GetProperty("id").GetGuid();
+        await VerifyDiscoveryWorkspaceIsolationAsync(mcp, selectedId, otherId, otherWorkspace, timeout.Token);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            var membership = await db.Memberships.SingleAsync(item => item.WorkspaceId == selectedWorkspace, timeout.Token);
+            db.Entry(membership).Property(item => item.Role).CurrentValue = MembershipRole.Viewer;
+            await db.SaveChangesAsync(timeout.Token);
+        }
+
+        await VerifyDiscoveryWorkspaceDeniedAsync(mcp, selectedId, timeout.Token);
     }
 
     [Fact]
@@ -254,14 +272,13 @@ public sealed class ArticleMcpTests
             TransportMode = HttpTransportMode.StreamableHttp,
         }, http, ownsHttpClient: false), cancellationToken: cancellationToken);
 
-    private static void AssertSchema(McpClientTool tool, string[] properties, string[] required)
+    private static void AssertSchema(McpClientTool tool, string[] properties, string[] required, string[] output)
     {
         var schema = tool.JsonSchema;
         Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
         Assert.Equal(properties, schema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
         Assert.Equal(required, schema.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
-        Assert.Equal(["createdAt", "createdBy", "currentRevision", "id", "parentId", "status", "structureVersion",
-                      "type", "workspaceId"],
+        Assert.Equal(output,
             tool.ProtocolTool.OutputSchema!.Value.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
     }
 
@@ -298,17 +315,20 @@ public sealed class ArticleMcpTests
         private readonly Guid? workspaceId;
         private readonly string provider;
         private readonly IPAddress? remoteAddress;
+        private readonly PersistenceProvider articleProvider;
 
         public LocalMcpFactory(
             bool enabled = true,
             Guid? workspaceId = null,
             string provider = "Sqlite",
-            IPAddress? remoteAddress = null)
+            IPAddress? remoteAddress = null,
+            PersistenceProvider articleProvider = PersistenceProvider.Sqlite)
         {
             this.enabled = enabled;
             this.workspaceId = workspaceId;
             this.provider = provider;
             this.remoteAddress = remoteAddress;
+            this.articleProvider = articleProvider;
             UseKestrel(0);
         }
 
@@ -322,11 +342,42 @@ public sealed class ArticleMcpTests
                 builder.UseSetting("LocalMcp:WorkspaceId", id.ToString("D"));
             }
 
+            if (articleProvider == PersistenceProvider.PostgreSql)
+            {
+                var connection = Environment.GetEnvironmentVariable("KNOWLEDGE_TEST_POSTGRES");
+                Assert.False(string.IsNullOrWhiteSpace(connection), "scripts/verify.sh --integration configures PostgreSQL.");
+                builder.UseSetting("Persistence:PostgreSqlConnectionString", connection);
+                // Exercise both adapters against PostgreSQL without enabling MCP on a production PostgreSQL host.
+                builder.ConfigureServices(services => services.AddScoped<KnowledgeDbContext>(
+                    services => services.GetRequiredService<PostgreSqlKnowledgeDbContext>()));
+            }
+
             if (remoteAddress is not null)
             {
                 builder.ConfigureServices(services =>
                     services.AddSingleton<IStartupFilter>(new RemoteAddressFilter(remoteAddress)));
             }
+        }
+
+        public async Task SeedPostgreSqlAsync(CancellationToken cancellationToken)
+        {
+            if (articleProvider != PersistenceProvider.PostgreSql)
+            {
+                return;
+            }
+
+            await using var scope = Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            Assert.True(db.Database.IsNpgsql());
+            await db.Database.EnsureDeletedAsync(cancellationToken);
+            await db.Database.MigrateAsync(cancellationToken);
+            var now = DateTimeOffset.UtcNow;
+            var ownerId = LocalWorkspaceContext.OwnerId;
+            var workspace = LocalWorkspaceContext.PersonalWorkspaceId;
+            db.AddRange(new User(ownerId, "Local test owner", now),
+                new Workspace(workspace, "Local test workspace", ownerId, now),
+                new Membership(workspace, ownerId, MembershipRole.Owner, now));
+            await db.SaveChangesAsync(cancellationToken);
         }
 
         public override async ValueTask DisposeAsync()

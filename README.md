@@ -10,8 +10,8 @@ The local SQLite profile provisions a personal workspace. Use the web client to 
 workspaces, discover saved Articles from the server, and create, reopen, edit, and preview Markdown
 Articles at the root or under an existing Article. Saves create immutable revisions with explicit
 conflict detection. SQLite and PostgreSQL integration tests verify persistence, isolation, and
-upgrades. A local agent can connect through [MCP](docs/mcp.md) to create, read, and edit Articles in
-the same SQLite installation.
+upgrades. A local agent can create, read, edit, and search Articles, inspect context and revision
+history, and create and list typed relations in the same SQLite installation. [Local MCP](docs/mcp.md)
 The [workspace HTTP API](docs/knowledge-contracts.md#workspace-article-search) searches current
 Article titles and Markdown and can open the exact matching revision.
 

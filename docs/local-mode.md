@@ -39,7 +39,8 @@ shown in `.env.example`.
 - Preserve immutable revisions and report stale saves as conflicts.
 - List, read, and restore Article revisions through the
   [scoped HTTP API](knowledge-contracts.md#article-revision-history).
-- Connect an MCP client to create, read, and edit Articles through the same local server.
+- Connect an MCP client to create, read, edit, and search Articles, explore ancestor context
+  and revision history, and create and list typed relations.
 
 Start the web client separately with `npm run dev --prefix src/Knowledge.Web`. The tree discovers
 saved Articles from the selected workspace on the server. See [local MCP](mcp.md) to enable the
