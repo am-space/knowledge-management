@@ -261,8 +261,7 @@ internal static class ScopedArticleEndpoints
             articleId, pageSize, cursor, cancellationToken);
         return result.Status switch
         {
-            ArticleResultStatus.Found => Results.Ok(new ArticleRevisionPageResponse(
-                result.Page!.Items.Select(ArticleRevisionResponse.From).ToArray(), result.Page.NextCursor)),
+            ArticleResultStatus.Found => Results.Ok(ArticleRevisionPageResponse.From(result.Page!)),
             ArticleResultStatus.NotFound => ArticleProblems.NotFound(context),
             ArticleResultStatus.ValidationFailed => ArticleProblems.Validation(context, result.Errors!),
             _ => throw ArticleEndpoints.UnexpectedStatus(result.Status),
@@ -463,8 +462,6 @@ internal static class ScopedArticleEndpoints
     private sealed record ScopedStatusArticleRequest(int ExpectedStructureVersion, string? Status);
 
     private sealed record RestoreRevisionRequest(int ExpectedRevisionVersion);
-
-    private sealed record ArticleRevisionPageResponse(IReadOnlyList<ArticleRevisionResponse> Items, string? NextCursor);
 
     private sealed record ArticleSummaryResponse(
         Guid Id,

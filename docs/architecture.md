@@ -6,7 +6,8 @@ The application is a feature-oriented modular monolith implemented with .NET 10 
 It exposes Article and personal workspace application services through HTTP. The React client uses
 scoped Article routes that authorize each workspace request and support root and direct-child
 navigation. During development, Vite serves the client and proxies HTTP requests. Native clients
-can create, read, and edit Articles through the opt-in [local MCP endpoint](mcp.md).
+can create, read, edit, and search Articles, retrieve context and history, and create and list
+typed relations through the opt-in [local MCP endpoint](mcp.md).
 The scoped HTTP search route queries current Article titles and Markdown on both providers.
 
 ```mermaid
@@ -15,18 +16,23 @@ flowchart TD
     Agent["Local agent"] --> Mcp["Loopback MCP adapter"]
     Mcp --> WorkspaceService
     Mcp --> ArticleService
+    Mcp --> ArticleSearchService
+    Mcp --> StructureServices["Hierarchy and relation services"]
     Http --> ArticleService["ArticleService"]
     Http --> ArticleSearchService["ArticleSearchService"]
+    Http --> StructureServices
     Http --> WorkspaceService["WorkspaceService"]
     Context["Trusted local actor and default workspace"] --> WorkspaceService
     Context --> ArticleService
     WorkspaceService -->|"Authorized workspace"| ArticleService
     WorkspaceService -->|"Authorized workspace"| ArticleSearchService
+    WorkspaceService -->|"Authorized workspace"| StructureServices
     WorkspaceService --> Domain["Workspace ownership"]
     ArticleService --> RevisionDomain["Nodes and immutable revisions"]
     WorkspaceService --> Persistence["EF Core persistence"]
     ArticleService --> Persistence
     ArticleSearchService --> Persistence
+    StructureServices --> Persistence
     Persistence --> SQLite["SQLite local profile"]
     Persistence --> PostgreSQL["PostgreSQL provider"]
 ```

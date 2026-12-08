@@ -11,7 +11,7 @@ internal static class McpToolResults
         NumberHandling = JsonNumberHandling.Strict,
     };
 
-    public static CallToolResult Success(ScopedArticleResponse article) => Result(article, isError: false);
+    public static CallToolResult Success<T>(T value) => Result(value, isError: false);
 
     public static CallToolResult Validation(string field, string message) =>
         Validation(new Dictionary<string, string[]> { [field] = [message] });
@@ -25,6 +25,14 @@ internal static class McpToolResults
             type = "urn:knowledge:problem:revision-conflict",
             title = "The Article has been updated since it was read.",
             currentRevisionVersion,
+        }, isError: true);
+
+    public static CallToolResult RelationConflict(string reason) =>
+        Result(new
+        {
+            type = "urn:knowledge:problem:relation-conflict",
+            title = "The Article relation conflicts with the live graph.",
+            reason,
         }, isError: true);
 
     public static CallToolResult Error(string problem, string title) =>
