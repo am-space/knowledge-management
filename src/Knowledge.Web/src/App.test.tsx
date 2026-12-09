@@ -104,6 +104,7 @@ const edit = (value: string) => {
 }
 const click = (name: string) => fireEvent.click(button(name))
 const searchDialog = () => within(screen.getByRole('dialog', { name: 'Search articles' }))
+const historyDialog = () => within(screen.getByRole('dialog', { name: 'Revision history' }))
 
 function submitSearch(query: string) {
   fireEvent.change(searchDialog().getByRole('textbox', { name: 'Title or Markdown' }), { target: { value: query } })
@@ -595,6 +596,130 @@ test('preserves exact Markdown and revision on failed and conflicting saves, and
   expect(JSON.parse(String(write?.[1]?.body))).toEqual({
     expectedRevisionVersion: 3, title: 'First article', contentMarkdown: markdown,
   })
+})
+
+test('loads, retries, and compares scoped revision pages without changing the editor', async () => {
+  const first = deferredResponse()
+  const continuation = deferredResponse()
+  const revisionsPath = `${articlePath(personal, root)}/revisions`
+  const earlier = { ...sibling.currentRevision, title: 'Earlier title', contentMarkdown: '\r\n# Original  \r\n\t<raw> 雪\r\n' }
+  const latest = { ...root.currentRevision, version: 2 }
+  let firstRequests = 0
+  let moreRequests = 0
+  let continuedSignal: AbortSignal | undefined
+  const fetchMock = mockServer((url, init) => {
+    if (url.pathname !== revisionsPath) return
+    expect(url.searchParams.get('pageSize')).toBe('10')
+    if (url.searchParams.get('cursor') === 'older + page') {
+      if (moreRequests++ === 0) return json({ title: 'Could not load older revisions.' }, 500)
+      if (moreRequests === 2) return json({ items: [earlier], nextCursor: 'another' })
+    }
+    if (url.searchParams.get('cursor') === 'another') {
+      continuedSignal = init?.signal ?? undefined
+      return continuation.promise
+    }
+    if (firstRequests++ === 0) return first.promise
+    return json({ items: [latest], nextCursor: 'older + page' })
+  })
+  render(<App />)
+  await openFirst()
+  edit('My unsaved draft')
+  const launcher = button('Revision history')
+  fireEvent.click(launcher)
+  expect(historyDialog().getByRole('button', { name: 'Close' })).toHaveFocus()
+  expect(historyDialog().getByRole('status')).toHaveTextContent('Loading revision history')
+  await act(async () => first.resolve(json({ title: 'History temporarily unavailable.' }, 503)))
+  expect(await historyDialog().findByRole('alert')).toHaveTextContent('History temporarily unavailable.')
+  fireEvent.click(historyDialog().getByRole('button', { name: 'Retry history' }))
+  const selector = await historyDialog().findByRole('combobox', { name: 'Revision to inspect' })
+  expect(selector).toHaveValue(latest.id)
+  expect(historyDialog().getByRole('combobox', { name: 'Compare with' })).toBeDisabled()
+  fireEvent.click(historyDialog().getByRole('button', { name: 'Load more revisions' }))
+  expect(await historyDialog().findByRole('alert')).toHaveTextContent('Could not load older revisions.')
+  expect(selector).toHaveValue(latest.id)
+  fireEvent.click(historyDialog().getByRole('button', { name: 'Retry history' }))
+  const compareWith = historyDialog().getByRole('combobox', { name: 'Compare with' })
+  await within(compareWith).findByRole('option', { name: 'Revision 1' })
+  fireEvent.change(compareWith, { target: { value: earlier.id } })
+  expect(historyDialog().getByText('Titles differ. Markdown differs.')).toBeVisible()
+  const earlierDetails = within(historyDialog().getByRole('region', { name: 'Revision 1' }))
+  expect(earlierDetails.getByText('Earlier title')).toBeVisible()
+  expect(earlierDetails.getByText(`Author ${createdBy}`)).toBeVisible()
+  expect(earlierDetails.getByText(new Date(createdAt).toLocaleString())).toHaveAttribute('datetime', createdAt)
+  expect(earlierDetails.getByRole('region', { name: 'Markdown for revision 1' }).textContent).toBe(earlier.contentMarkdown)
+  expect(historyDialog().getByRole('region', { name: 'Markdown for revision 2' }).textContent).toBe(latest.contentMarkdown)
+
+  fireEvent.click(historyDialog().getByRole('button', { name: 'Load more revisions' }))
+  expect(historyDialog().getAllByRole('status')[0]).toHaveTextContent('Loading more revisions')
+  fireEvent.keyDown(historyDialog().getByRole('button', { name: 'Close' }), { key: 'Escape' })
+  await waitFor(() => expect(launcher).toHaveFocus())
+  expect(continuedSignal?.aborted).toBe(true)
+  await act(async () => continuation.resolve(json({ items: [], nextCursor: null })))
+  expect(source()).toHaveValue('My unsaved draft')
+  expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+})
+
+test('confirms restore, handles stale state, and keeps the unsaved draft after a successful restore', async () => {
+  const original = root.currentRevision
+  const second = { ...sibling.currentRevision, version: 2 }
+  const third = { ...child.currentRevision, version: 3 }
+  const restored = { ...root, currentRevision: { ...original, id: distant.currentRevision.id, version: 4 } }
+  const inFlight = deferredResponse()
+  const revisionsPath = `${articlePath(personal, root)}/revisions`
+  const expectedVersions: number[] = []
+  let latest = [second, original]
+  mockServer((url, init) => {
+    if (url.pathname === articlePath(personal, root)) return json({ ...root, currentRevision: second })
+    if (url.pathname === revisionsPath) return json({ items: latest, nextCursor: null })
+    if (url.pathname === `${revisionsPath}/${original.id}/restore` && init?.method === 'POST') {
+      expectedVersions.push(JSON.parse(String(init.body)).expectedRevisionVersion)
+      if (expectedVersions.length === 1) return inFlight.promise
+      if (expectedVersions.length === 2) return json({ title: 'Restore unavailable.' }, 503)
+      return json(restored)
+    }
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+  render(<App />)
+  fireEvent.click(await row('First article'))
+  await waitFor(() => {
+    expect(title()).toHaveValue(second.title)
+    expect(title()).toHaveFocus()
+  })
+  fireEvent.input(title(), { target: { value: 'Draft title' } })
+  edit('Draft Markdown  \n')
+  click('Revision history')
+  const inspectOriginal = async () => fireEvent.change(await historyDialog().findByRole('combobox', { name: 'Revision to inspect' }), {
+    target: { value: original.id },
+  })
+  const restore = () => historyDialog().getByRole('button', { name: 'Restore revision 1' })
+  await inspectOriginal()
+  fireEvent.click(restore())
+  expect(expectedVersions).toEqual([])
+  fireEvent.click(restore())
+  expect(historyDialog().getByRole('status')).toHaveTextContent('Restoring revision')
+  const close = historyDialog().getByRole('button', { name: 'Close' })
+  expect(close).toBeDisabled()
+  fireEvent.keyDown(close, { key: 'Escape' })
+  expect(restore()).toBeDisabled()
+  latest = [third, second, original]
+  await act(async () => inFlight.resolve(json({ currentRevisionVersion: 3 }, 409)))
+  expect(await historyDialog().findByRole('alert')).toHaveTextContent('The server is now at revision 3. Your draft is preserved.')
+  expect(restore()).toBeDisabled()
+  fireEvent.click(historyDialog().getByRole('button', { name: 'Refresh history' }))
+  await historyDialog().findByRole('option', { name: 'Revision 3' })
+  expect(expectedVersions).toEqual([2])
+  await inspectOriginal()
+  fireEvent.click(restore())
+  expect(await historyDialog().findByRole('alert')).toHaveTextContent('Restore unavailable.')
+  fireEvent.click(restore())
+  expect(await screen.findByText('Restored revision 1 as revision 4. Your unsaved draft is preserved.')).toBeVisible()
+  expect(expectedVersions).toEqual([2, 3, 3])
+  expect(confirm).toHaveBeenLastCalledWith('Restore revision 1 as a new revision after revision 3? Your unsaved draft will stay in the editor.')
+  expect(await row('First article', 4)).toHaveAttribute('aria-current', 'true')
+  expect(button('Revision history')).toHaveFocus()
+  expect(title()).toHaveValue('Draft title')
+  expect(source()).toHaveValue('Draft Markdown  \n')
+  expect(button('Save')).toBeEnabled()
 })
 
 test('a late root page cannot replace a newer saved title and version', async () => {

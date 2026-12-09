@@ -27,9 +27,8 @@ licensing and product decision.
 
 Specialized components should be selected when the corresponding feature is implemented:
 
-- an exact Markdown editor before introducing rich-text/Markdown round-trip conversion;
-- an optional interactive graph view after graph navigation proves useful;
-- a revision diff view when revision comparison is implemented.
+- an exact Markdown editor if the source textarea no longer meets editing needs;
+- an optional interactive graph view after graph navigation proves useful.
 
 CodeMirror and React Flow are current candidates, not accepted dependencies.
 
@@ -85,7 +84,8 @@ query matching and pagination rules.
 
 ### Drafts and navigation
 
-The source editor keeps Markdown as a multiline string and previews it with `react-markdown`.
+The source editor keeps Markdown as a multiline string in a textarea that scrolls for long documents
+and previews it with `react-markdown`.
 Preview links open in a separate tab and raw HTML rendering is disabled. Read and save results supply
 the editor's concurrency version. A conflict preserves the draft and offers **Reload server version**.
 
@@ -100,6 +100,26 @@ Tree expansion and paging leave the editor intact. The UI locks editor navigatio
 writes. Scoped clients send the selected workspace on every Article request. Workspace transitions
 reset the tree and fence pending reads, and stale summaries cannot overwrite a newer revision label.
 
+### Revision history
+
+In a saved Article, open **Revision history** to see revisions newest first. **Revision to inspect**
+shows the selected version's title, creation time, author identifier, and exact Markdown as plain
+text. **Compare with** picks a second version. The dialog reports whether the titles and Markdown
+match and displays both versions side by side on wide screens or stacked on narrow screens. Use
+**Load more revisions** to reach older versions. A failed page has a retry, and an invalid cursor
+offers **Refresh revisions** from the first page. Use **Tab** to move through the dialog, the native
+select controls to choose versions, and **Escape** to return focus to **Revision history**.
+
+To restore the version in **Revision to inspect**, choose **Restore revision** and confirm the source
+and the expected current version. A successful restore appends a new revision, updates the tree and
+editor revision indicator, and announces the new version. Any unsaved title and Markdown stay in
+the editor and can be saved against the newly restored version. Restore uses the latest version
+observed by the history dialog. If another writer has advanced it, the dialog reports the newer
+version and offers **Refresh history**. Refreshing leaves the editor draft in place. Select the
+source and confirm again against the refreshed version to retry.
+
+See the [Article revision history contract](knowledge-contracts.md#article-revision-history).
+
 ## Browser verification
 
 `scripts/verify.sh --e2e` runs Chromium against Vite, ASP.NET Core, and a temporary SQLite database.
@@ -113,6 +133,11 @@ and unavailable storage.
 The search browser workflow opens a nested Markdown match with the keyboard across narrow dark and
 desktop light layouts. It verifies workspace scope, draft confirmation, focus restoration, and tree
 selection.
+
+The revision history workflow exercises a document with 1,200 sections through the source editor,
+preview, save, exact comparison, restore, and reopen. It verifies keyboard access, history retry,
+and draft preservation across a real concurrent write in SQLite. Component tests cover pagination,
+metadata, exact whitespace, canceled confirmation, and restore failures.
 
 ## Client boundaries
 

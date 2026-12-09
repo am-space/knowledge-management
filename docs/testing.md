@@ -35,7 +35,8 @@ never point this setting at a development or production store containing data yo
 The browser lane owns server processes on loopback ports 5081 and 5174 and fails if those ports are
 already occupied. It never reuses a running development server. Each run creates a temporary SQLite
 file, starts the server with the local profile, and cleans up the processes and database on exit.
-Playwright's fresh browser context starts with empty storage. Workspace and Article requests use real HTTP.
+Playwright's fresh browser context starts with empty storage. Workspace and Article workflows use real HTTP.
+The history browser test injects a temporary history read failure to exercise retry.
 Failure traces and screenshots are written under `tests/Knowledge.E2E.Tests/test-results/`, ignored
 by Git, and uploaded on CI failure. They contain synthetic test data.
 
@@ -57,6 +58,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Scoped search for title and Markdown terms, excerpts, stable pagination, exact revision reads after edits, archive filtering, empty matches, and workspace isolation | `ArticleEndpointTests` on both providers |
 | Scoped history pages in descending version order, exact revision bodies, version-checked restore, refreshed search projection, unavailable revisions, and workspace/archive isolation | `ArticleEndpointTests.RevisionRoutes_*` on both providers |
 | Restore attributes the new revision to the restoring actor, competes with edits under the same version check, and rolls back an append when the current-pointer write fails | `ArticleServiceTests.RevisionRestore_*` on both providers |
+| Revision history loading, pagination and retry, exact source and metadata, canceled confirmation, and stale restore with an intact draft | `src/Knowledge.Web/src/App.test.tsx` |
+| Keyboard revision comparison, exact Markdown through preview and persistence for a large document, and confirmed restore after a real concurrent edit | `tests/Knowledge.E2E.Tests/article-history.spec.js` against SQLite |
 | Article search across content that exceeds PostgreSQL's native vector size | `ArticleEndpointTests` on PostgreSQL |
 | Search dialog states, continuation retry, ignored late responses, and draft safety when opening a match | `src/Knowledge.Web/src/App.test.tsx` |
 | Keyboard search and open for a nested Markdown match in the active workspace, including draft confirmation and focus | `tests/Knowledge.E2E.Tests/article-search.spec.js` against SQLite |
