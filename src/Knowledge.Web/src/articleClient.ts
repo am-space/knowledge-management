@@ -32,6 +32,7 @@ export interface ArticleSummary {
 }
 
 export type ArticlePage = Page<ArticleSummary>
+export type ArticleRevisionPage = Page<ArticleRevision>
 
 export interface ArticleSearchHit {
   id: string
@@ -46,6 +47,10 @@ export type ArticleSearchPage = Page<ArticleSearchHit>
 
 function articlesPath(workspaceId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/articles`
+}
+
+function articlePath(workspaceId: string, id: string) {
+  return `${articlesPath(workspaceId)}/${encodeURIComponent(id)}`
 }
 
 export function listArticles(workspaceId: string, parentId: string | null, cursor: string | null, signal: AbortSignal) {
@@ -66,10 +71,21 @@ export function createArticle(workspaceId: string, parentId: string | null, titl
 }
 
 export function getArticle(workspaceId: string, id: string, signal: AbortSignal) {
-  return send<Article>(`${articlesPath(workspaceId)}/${encodeURIComponent(id)}`, { signal })
+  return send<Article>(articlePath(workspaceId, id), { signal })
 }
 
 export function updateArticle(workspaceId: string, article: Article, title: string, contentMarkdown: string, signal: AbortSignal) {
-  return send<Article>(`${articlesPath(workspaceId)}/${encodeURIComponent(article.id)}`,
+  return send<Article>(articlePath(workspaceId, article.id),
     jsonWrite('PUT', { expectedRevisionVersion: article.currentRevision.version, title, contentMarkdown }, signal))
+}
+
+export function listArticleRevisions(article: Article, cursor: string | null, signal: AbortSignal) {
+  const query = new URLSearchParams({ pageSize: '10' })
+  if (cursor !== null) query.set('cursor', cursor)
+  return send<ArticleRevisionPage>(`${articlePath(article.workspaceId, article.id)}/revisions?${query}`, { signal })
+}
+
+export function restoreArticleRevision(article: Article, revisionId: string, expectedRevisionVersion: number, signal: AbortSignal) {
+  return send<Article>(`${articlePath(article.workspaceId, article.id)}/revisions/${encodeURIComponent(revisionId)}/restore`,
+    jsonWrite('POST', { expectedRevisionVersion }, signal))
 }

@@ -2,16 +2,18 @@ import AddOutlined from '@mui/icons-material/AddOutlined'
 import ArticleOutlined from '@mui/icons-material/ArticleOutlined'
 import CloudDoneOutlined from '@mui/icons-material/CloudDoneOutlined'
 import CloudOffOutlined from '@mui/icons-material/CloudOffOutlined'
+import HistoryOutlined from '@mui/icons-material/HistoryOutlined'
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined'
 import SaveOutlined from '@mui/icons-material/SaveOutlined'
 import SearchOutlined from '@mui/icons-material/SearchOutlined'
 import { Alert, AppBar, Box, Button, Chip, CircularProgress, CssBaseline, Divider, Paper, Stack, Tab, Tabs, TextField, ThemeProvider, Toolbar, Typography, createTheme, useMediaQuery } from '@mui/material'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import ArticleHistoryDialog from './ArticleHistoryDialog'
 import ArticleSearchDialog from './ArticleSearchDialog'
 import ArticleTree, { type ArticleParent, type RevealTarget } from './ArticleTree'
 import WorkspacePanel from './WorkspacePanel'
-import { createArticle, getArticle, listArticles, updateArticle, type Article, type ArticlePage, type ArticleRevision } from './articleClient'
+import { createArticle, getArticle, listArticles, restoreArticleRevision, updateArticle, type Article, type ArticlePage, type ArticleRevision } from './articleClient'
 import { getReadiness } from './healthClient'
 import { ApiError, errorMessage, normalizeError } from './httpClient'
 import { usePagedList } from './usePagedList'
@@ -44,6 +46,7 @@ export default function App() {
   const [mode, setMode] = useState<EditorMode>('source')
   const [saving, setSaving] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [opening, setOpening] = useState<Destination | null>(null)
   const [saveError, setSaveError] = useState<ApiError | null>(null)
   const [navigationError, setNavigationError] = useState<{ error: ApiError; destination?: Destination } | null>(null)
@@ -54,7 +57,8 @@ export default function App() {
   const initialized = useRef(false)
   const titleInput = useRef<HTMLInputElement>(null)
   const searchButton = useRef<HTMLButtonElement>(null)
-  const [focusRequest, setFocusRequest] = useState<{ target: 'title' | 'search' }>()
+  const historyButton = useRef<HTMLButtonElement>(null)
+  const [focusRequest, setFocusRequest] = useState<{ target: 'title' | 'search' | 'history' }>()
 
   const selected = editor?.kind === 'existing' ? editor.article : null
   const original = selected?.currentRevision ?? emptyDraft
@@ -83,6 +87,7 @@ export default function App() {
   useEffect(() => {
     if (focusRequest?.target === 'title') titleInput.current?.focus()
     if (focusRequest?.target === 'search') searchButton.current?.focus()
+    if (focusRequest?.target === 'history') historyButton.current?.focus()
   }, [focusRequest])
 
   useEffect(() => {
@@ -95,14 +100,14 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
-  const canNavigate = () => !write.current && (!dirty || window.confirm(
+  const canNavigate = () => !historyOpen && !write.current && (!dirty || window.confirm(
     'Discard unsaved changes? Cancel to keep editing and save your work.',
   ))
 
-  const adoptArticle = (article: Article) => {
+  const adoptArticle = (article: Article, keepDraft = false) => {
     const { title, contentMarkdown, version } = article.currentRevision
     setEditor({ kind: 'existing', article })
-    setDraft({ title, contentMarkdown })
+    if (!keepDraft) setDraft({ title, contentMarkdown })
     setKnownArticles((current) => new Map(current).set(article.id, { title, version }))
   }
 
@@ -181,7 +186,7 @@ export default function App() {
   }
 
   const save = async () => {
-    if (write.current || navigation.current || !editor || scope?.generation !== workspaceGeneration.current) return
+    if (write.current || navigation.current || historyOpen || !editor || scope?.generation !== workspaceGeneration.current) return
     const controller = new AbortController()
     write.current = controller
     setSaving(true)
@@ -209,6 +214,32 @@ export default function App() {
       if (controller.signal.aborted) return
       setSaveError(normalizeError(requestError))
       setStatus('Save failed. Your draft is preserved.')
+    } finally {
+      if (!controller.signal.aborted) {
+        write.current = null
+        setSaving(false)
+      }
+    }
+  }
+
+  const closeHistory = () => {
+    setHistoryOpen(false)
+    setFocusRequest({ target: 'history' })
+  }
+
+  const restoreRevision = async (source: ArticleRevision, expectedVersion: number) => {
+    if (write.current || navigation.current || !selected || scope?.generation !== workspaceGeneration.current) return
+    const controller = new AbortController()
+    write.current = controller
+    setSaving(true)
+    try {
+      const article = await restoreArticleRevision(selected, source.id, expectedVersion, controller.signal)
+      if (controller.signal.aborted) return
+      adoptArticle(article, dirty)
+      setSaveError(null)
+      const result = `Restored revision ${source.version} as revision ${article.currentRevision.version}.`
+      setStatus(dirty ? `${result} Your unsaved draft is preserved.` : result)
+      closeHistory()
     } finally {
       if (!controller.signal.aborted) {
         write.current = null
@@ -290,8 +321,12 @@ export default function App() {
               {editor.kind === 'new' && editor.parent && <Typography color="text.secondary">Child of {editor.parent.title}</Typography>}
               {selected && <Typography color="text.secondary">Revision {selected.currentRevision.version}</Typography>}
             </Box>
-            <Button type="submit" variant="contained" startIcon={saving ? <CircularProgress size={18} color="inherit" /> : <SaveOutlined />}
-              disabled={editorBusy || (editor.kind === 'existing' && !dirty)}>{saving ? 'Saving' : editor.kind === 'new' ? 'Create' : 'Save'}</Button>
+            <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
+              {selected && <Button ref={historyButton} type="button" variant="outlined" startIcon={<HistoryOutlined />}
+                aria-haspopup="dialog" disabled={editorBusy} onClick={() => setHistoryOpen(true)}>Revision history</Button>}
+              <Button type="submit" variant="contained" startIcon={saving && !historyOpen ? <CircularProgress size={18} color="inherit" /> : <SaveOutlined />}
+                disabled={editorBusy || (editor.kind === 'existing' && !dirty)}>{saving && !historyOpen ? 'Saving' : editor.kind === 'new' ? 'Create' : 'Save'}</Button>
+            </Stack>
           </Stack>
           {saveError && <Alert id="article-save-error" severity="error" action={saveError.kind === 'conflict' && selected
             ? <Button color="inherit" startIcon={<RefreshOutlined />} onClick={() => openArticle(selected.id)} disabled={editorBusy}>Reload server version</Button>
@@ -303,7 +338,7 @@ export default function App() {
             <Tabs value={mode} onChange={(_, value: EditorMode) => setMode(value)} aria-label="Article content view">
               <Tab value="source" label="Markdown source" /><Tab value="preview" label="Preview" />
             </Tabs>
-            {mode === 'source' ? <TextField disabled={editorBusy} label="Markdown source" value={draft.contentMarkdown} multiline minRows={16}
+            {mode === 'source' ? <TextField disabled={editorBusy} label="Markdown source" value={draft.contentMarkdown} multiline minRows={16} maxRows={32}
               fullWidth error={Boolean(saveError?.errors.contentMarkdown)} sx={{ mt: 2 }}
               onChange={(event) => setDraft((current) => ({ ...current, contentMarkdown: event.target.value }))}
               slotProps={{ htmlInput: {
@@ -323,6 +358,8 @@ export default function App() {
     {scope && searchOpen && <ArticleSearchDialog key={scope.generation} workspaceId={scope.workspaceId}
       openingArticle={searchOpening} openError={searchOpenError} onClearOpenError={clearSearchOpenError}
       onOpen={(id) => void navigate({ kind: 'article', id, fromSearch: true })} onClose={closeSearch} />}
+    {selected && historyOpen && <ArticleHistoryDialog article={selected} dirty={dirty} restoring={saving}
+      onRestore={restoreRevision} onClose={closeHistory} />}
     <Box component="footer" role="status" sx={{ position: 'sticky', bottom: 0, px: 2, py: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
       <Typography variant="body2" color="text.secondary">
         {opening ? opening.kind === 'workspace' ? 'Opening workspace…' : 'Opening article…' : status || 'Ready'}
