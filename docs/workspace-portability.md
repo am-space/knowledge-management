@@ -18,10 +18,10 @@ An unknown workspace or one where the caller lacks an `Owner` membership returns
 (`workspace-not-found`). A missing trusted actor returns HTTP `403` (`workspace-access-denied`). See the
 [HTTP problem detail contract](knowledge-contracts.md#http-routes) for the error representation.
 
-If an Article lacks its current revision or references a node outside the export in its hierarchy
-or structure history, the API returns HTTP `409` (`workspace-export-incomplete`) as Problem Details.
-The `articleId` property identifies the affected Article and `detail` explains the missing reference.
-The response contains the problem document instead of a download attachment.
+The API returns HTTP `409` (`workspace-export-incomplete`) as Problem Details when an Article has
+a missing current revision, an invalid revision sequence, or a hierarchy or structure history
+reference to a node outside the export. The `articleId` property identifies the affected Article
+and `detail` describes the problem.
 
 The owner check, workspace metadata, and all content reads share one database snapshot. If an edit
 commits during export, the current pointer and its revisions come from the same state. PostgreSQL
@@ -52,7 +52,9 @@ and empty content.
 | `relations` | `id`, `sourceId`, `targetId`, `type`, `createdAt`, `createdBy`, nullable `removedAt` and `removedBy` | `id` ascending |
 
 Version 1 includes Article nodes. Every revision and structure change belongs to an included
-Article. Relations require both endpoints to be included Articles.
+Article. Version 1 omits a relation if either endpoint has an unsupported node type. This applies
+to live and removed relations. An included Article's hierarchy and structure history must resolve
+within the export so that import can reconstruct them.
 
 UUID order follows ordinal order of their canonical string representations. Article parents point
 to other Articles in the file. `null` identifies a root. `initialParentId`

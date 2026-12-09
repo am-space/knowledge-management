@@ -6,7 +6,7 @@ internal sealed record WorkspaceExportResult(
 
 internal sealed record WorkspaceExportFailure(Guid ArticleId, WorkspaceExportFailureReason Reason);
 
-internal enum WorkspaceExportFailureReason { MissingCurrentRevision, MissingHierarchyReference }
+internal enum WorkspaceExportFailureReason { MissingCurrentRevision, InvalidRevisionSequence, MissingHierarchyReference }
 
 public sealed record WorkspaceExportDocument(
     int FormatVersion,
@@ -17,6 +17,32 @@ public sealed record WorkspaceExportDocument(
     IReadOnlyList<WorkspaceExportRelation> Relations)
 {
     internal const int CurrentFormatVersion = 1;
+
+    internal Guid? FindArticleWithInvalidRevisionSequence()
+    {
+        // The snapshot orders both lists by Article ID and each revision history by version.
+        var revisionIndex = 0;
+        foreach (var article in Articles)
+        {
+            var firstRevisionIndex = revisionIndex;
+            while (revisionIndex < Revisions.Count && Revisions[revisionIndex].NodeId == article.Id)
+            {
+                if (Revisions[revisionIndex].Version != revisionIndex - firstRevisionIndex + 1)
+                {
+                    return article.Id;
+                }
+
+                revisionIndex++;
+            }
+
+            if (revisionIndex == firstRevisionIndex || Revisions[revisionIndex - 1].Id != article.CurrentRevisionId)
+            {
+                return article.Id;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed record WorkspaceExportMetadata(Guid Id, string Name, DateTime CreatedAt, Guid CreatedBy);

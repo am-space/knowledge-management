@@ -656,6 +656,7 @@ public sealed partial class ArticleEndpointTests
             "urn:knowledge:problem:revision-conflict" => ["currentRevisionVersion", "status", "title", "traceId", "type"],
             "urn:knowledge:problem:structure-conflict" => ["currentStructureVersion", "status", "title", "traceId", "type"],
             "urn:knowledge:problem:relation-conflict" => ["reason", "status", "title", "traceId", "type"],
+            "urn:knowledge:problem:workspace-export-incomplete" => ["articleId", "detail", "status", "title", "traceId", "type"],
             _ => ["status", "title", "traceId", "type"],
         };
         Assert.Equal(allowedFields,

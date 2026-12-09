@@ -67,6 +67,7 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Workspace HTTP shapes, validation, error privacy, legacy default compatibility, and denied hosted actor | `WorkspaceEndpointTests` |
 | Workspace export preserves hierarchy, explicit status, exact revisions, structure audit, and live and removed relations, with workspace isolation, Article-only references, and a consistent view across an overlapping edit | `WorkspaceServiceTests.Export_*` on SQLite and PostgreSQL |
 | Workspace export download headers, versioned JSON, exact Markdown decoding, malformed IDs, denied workspace selection, and Problem Details for missing current revisions or unsupported hierarchy references | `WorkspaceEndpointTests` |
+| Workspace export rejects gaps in revision history and current pointers to earlier revisions | `ArticleEndpointTests.WorkspaceExport_RejectsInvalidArticleRevisionHistory` on SQLite and PostgreSQL |
 | Scoped Article roots and direct children, bounded continuation, eligible parents and child indicators, separate workspaces, and nested-create rollback | `ArticleServiceTests` on both providers |
 | Scoped Article response and problem shapes, Location, legacy compatibility, reparent rejection, and authorization on continuation and writes | `ArticleEndpointTests` on both providers |
 | Scoped ancestor paths, audited moves including moves to root, token conflicts, unavailable destinations, and rollback on audit failure | `ArticleEndpointTests.HierarchyRoutes_MoveAuditAndContextFollowTheAuthorizedWorkspace` on both providers |

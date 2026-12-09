@@ -3,11 +3,69 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Knowledge.Server.Infrastructure.Persistence;
 using Knowledge.Server.Workspaces.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Knowledge.Server.IntegrationTests;
 
 public sealed partial class ArticleEndpointTests
 {
+    [Theory]
+    [InlineData(PersistenceProvider.Sqlite, true)]
+    [InlineData(PersistenceProvider.Sqlite, false)]
+    [InlineData(PersistenceProvider.PostgreSql, true)]
+    [InlineData(PersistenceProvider.PostgreSql, false)]
+    [Trait("Category", "PostgreSql")]
+    public async Task WorkspaceExport_RejectsInvalidArticleRevisionHistory(PersistenceProvider provider, bool hasGap)
+    {
+        await using var factory = new ArticleApiFactory(provider: provider);
+        using var client = factory.CreateClient();
+        await factory.SeedPostgreSqlAsync();
+
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}";
+        var created = await CreateHistoryArticleAsync(client, $"{path}/articles", "Original", "Private Markdown");
+        var articleId = Id(created);
+        var firstRevisionId = Id(created.GetProperty("currentRevision"));
+        using var edit = await client.PutAsJsonAsync($"{path}/articles/{articleId:D}", new
+        {
+            expectedRevisionVersion = 1,
+            title = "Edited",
+            contentMarkdown = "Second revision",
+        });
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        using var edited = await ReadJsonAsync(edit);
+        var secondRevisionId = Id(CurrentRevision(edited));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            if (hasGap)
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE "KnowledgeRevisions" SET "Version" = 3
+                    WHERE "WorkspaceId" = {workspaceId} AND "Id" = {secondRevisionId}
+                    """);
+            }
+            else
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = {firstRevisionId}
+                    WHERE "WorkspaceId" = {workspaceId} AND "Id" = {articleId}
+                    """);
+            }
+        }
+
+        using var response = await client.GetAsync($"{path}/export");
+        using var problem = await AssertProblemAsync(response, HttpStatusCode.Conflict,
+            "urn:knowledge:problem:workspace-export-incomplete");
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.Equal(articleId, problem.RootElement.GetProperty("articleId").GetGuid());
+        Assert.Equal("An Article's revisions must start at version 1, advance by one, and end at its current revision.",
+            problem.RootElement.GetProperty("detail").GetString());
+        Assert.DoesNotContain("Private Markdown", problem.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(PersistenceProvider.Sqlite)]
     [InlineData(PersistenceProvider.PostgreSql)]

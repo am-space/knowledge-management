@@ -124,13 +124,19 @@ public sealed class WorkspaceService(
         CancellationToken cancellationToken = default) =>
         await FindOwnedWorkspaceAsync(workspaceId, GetActorId(), cancellationToken);
 
-    internal Task<WorkspaceExportResult> ExportAsync(
+    internal async Task<WorkspaceExportResult> ExportAsync(
         Guid workspaceId,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
-        return WorkspaceExportReader.ReadAsync(
+        var result = await WorkspaceExportReader.ReadAsync(
             dbContext, token => FindOwnedWorkspaceAsync(workspaceId, actorId, token), cancellationToken);
+        if (result.Document?.FindArticleWithInvalidRevisionSequence() is Guid articleId)
+        {
+            return new(Failure: new(articleId, WorkspaceExportFailureReason.InvalidRevisionSequence));
+        }
+
+        return result;
     }
 
     public async Task<AuthorizedWorkspaceContext?> AuthorizeSelectionAsync(

@@ -21,6 +21,8 @@ internal static class WorkspaceProblems
         var detail = failure.Reason switch
         {
             WorkspaceExportFailureReason.MissingCurrentRevision => "An Article is missing its current revision.",
+            WorkspaceExportFailureReason.InvalidRevisionSequence =>
+                "An Article's revisions must start at version 1, advance by one, and end at its current revision.",
             WorkspaceExportFailureReason.MissingHierarchyReference =>
                 "An Article's hierarchy or structure history references a node outside the export.",
             _ => throw new InvalidOperationException($"Unknown workspace export failure '{failure.Reason}'."),
