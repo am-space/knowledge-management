@@ -449,7 +449,7 @@ test('appends paged search results and lets the keyboard open the current revisi
   submitSearch('article')
   fireEvent.click(await searchDialog().findByRole('button', { name: 'Load more results' }))
   const second = await searchDialog().findByRole('button', { name: 'Second article, revision 1' })
-  expect(second).toHaveFocus()
+  await waitFor(() => expect(second).toHaveFocus())
   const query = searchDialog().getByRole('textbox', { name: 'Title or Markdown' })
   query.focus()
   fireEvent.keyDown(query, { key: 'ArrowDown' })
