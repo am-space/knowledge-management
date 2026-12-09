@@ -12,8 +12,12 @@ Articles at the root or under an existing Article. Saves create immutable revisi
 conflict detection. SQLite and PostgreSQL integration tests verify persistence, isolation, and
 upgrades. A local agent can create, read, edit, and search Articles, inspect context and revision
 history, and create and list typed relations in the same SQLite installation. [Local MCP](docs/mcp.md)
-The [workspace HTTP API](docs/knowledge-contracts.md#workspace-article-search) searches current
-Article titles and Markdown and can open the exact matching revision.
+In the web client, search current titles and Markdown from the keyboard, use Article context to
+manage hierarchy and relations, and compare or restore revisions. [Web workflows](docs/frontend.md)
+
+The workspace HTTP API can open the exact revision returned by search. Owners can also download and
+import a versioned workspace file. [Search contract](docs/knowledge-contracts.md#workspace-article-search) ·
+[Workspace portability](docs/workspace-portability.md)
 
 ## Prerequisites and setup
 

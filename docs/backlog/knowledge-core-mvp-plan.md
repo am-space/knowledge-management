@@ -30,11 +30,11 @@ automatic knowledge maintenance remain later capabilities built on top of this f
 | Milestone 0 | Executable application, verification, and persistence foundation | [Archived plan](../archive/milestone-0-foundation-plan.md) |
 | Milestone 1 | First local vertical slice: personal workspace and revisioned article editing | [Archived plan](../archive/milestone-1-article-plan.md) |
 | Milestone 2 | Reliable local navigation and personal workspaces | [Archived plan](../archive/milestone-2-navigation-workspaces-plan.md) |
-| Milestone 3 | Complete human and agent surfaces: web workspace, HTTP, MCP, and portability | This roadmap |
+| Milestone 3 | Complete human and agent surfaces: web workspace, HTTP, MCP, and portability | [Completion record](../archive/milestone-3-human-agent-surfaces-plan.md) |
 | Milestone 4 | Hosted multi-user profile with authentication, membership, and deployment | This roadmap |
 
 GitHub milestones and issues track delivery status. This backlog roadmap retains future scope.
-The archived plans above record delivery evidence for Milestones 0–2.
+The archived plans above record delivery evidence for Milestones 0–3.
 Milestones are delivery boundaries, not separate architectures. Each completed milestone must leave the repository in a verified and usable state.
 
 ## Milestone 0 — Executable foundation

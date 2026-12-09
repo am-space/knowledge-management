@@ -28,6 +28,11 @@ npm run install-browser --prefix tests/Knowledge.E2E.Tests -- --with-deps
 | `--e2e` | .NET build and Chromium workflows against Vite, HTTP, MCP, and a temporary SQLite database |
 | `--all` | All of the above; the full CI lane invokes this same command |
 
+The integration lane runs `ArticleMcpTests` against loopback Kestrel using the .NET MCP client.
+The browser lane runs `article-mcp.spec.js` using the TypeScript MCP client and Chromium against
+the same SQLite server. The [local MCP connection instructions](mcp.md#connect-a-client) also include
+a discovery check for a manually started host.
+
 Run setup before verification. The integration lane starts the Compose PostgreSQL service unless
 `KNOWLEDGE_TEST_POSTGRES` supplies an isolated test database. Tests drop and recreate that database;
 never point this setting at a development or production store containing data you need.
@@ -89,7 +94,10 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Overlapping HTTP requests hold a nested save in one workspace while a second client selects, lists, and reads another workspace | `ArticleEndpointTests.ScopedRoutes_InterleaveNestedCreationAndAnotherWorkspaceRead` on both providers |
 | Discovery of all eight MCP tools over loopback Kestrel, schema checks, and HTTP parity for Article edits, search excerpts and revision IDs, ancestor paths, relation directions and conflicts, and paginated revision history | `ArticleMcpTests.DiscoversAllToolsAndSharesTheArticleWorkflowWithHttp` on both providers |
 | MCP archive filtering, owned workspace selection, foreign IDs, scope arguments, membership changes, opt-in and loopback checks | `ArticleMcpTests` on the local host, with workspace authorization and Article visibility cases on both providers |
-| MCP-created Article appears in the browser, MCP edit triggers a conflict, and the browser preserves the draft and can reload the agent revision | Chromium workflow in `tests/Knowledge.E2E.Tests/article-mcp.spec.js` |
+| An MCP client discovers and calls all eight tools on a nested requirement found by its Markdown. Chromium confirms the agent's exact edit, relation, and revision history. Stale writes from either client preserve the other client's save, and the HTTP export includes the shared work. | `tests/Knowledge.E2E.Tests/article-mcp.spec.js` against SQLite |
+
+The [Milestone 3 completion record](archive/milestone-3-human-agent-surfaces-plan.md) maps this
+coverage and the provider suites to the parent acceptance criteria.
 
 Relational constraints reinforce write integrity; they do not replace workspace-filtered reads or
 implement PostgreSQL row-level security. Legacy Article HTTP tests inject a trusted second workspace
