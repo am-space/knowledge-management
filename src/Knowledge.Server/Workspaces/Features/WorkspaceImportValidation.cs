@@ -93,7 +93,7 @@ internal static class WorkspaceImportValidation
             {
                 var validOperation = change.Operation switch
                 {
-                    "move" => change.PreviousStatus is null && change.Status is null &&
+                    "move" => status == "active" && change.PreviousStatus is null && change.Status is null &&
                         change.PreviousParentId == parentId && change.ParentId != parentId &&
                         change.ParentId != article.Id && MatchesArticle(change.ParentId, articles),
                     "archive" => ValidStatusChange(change, status, "active", "archived"),
@@ -102,7 +102,7 @@ internal static class WorkspaceImportValidation
                 };
                 if (!validOperation || change.Version < 2 || change.PreviousVersion != version || change.Version - 1 != version)
                 {
-                    return new("structureChanges", "Structure history must record valid consecutive moves and status changes.");
+                    return new("structureChanges", "Structure history must record consecutive changes and move only active Articles.");
                 }
 
                 version = change.Version;

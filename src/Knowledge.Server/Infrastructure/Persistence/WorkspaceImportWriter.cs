@@ -8,6 +8,7 @@ namespace Knowledge.Server.Infrastructure.Persistence;
 internal static class WorkspaceImportWriter
 {
     private const long ImportLockId = 0x4B4E4F57494D5054;
+    private const int SqliteIdLookupBatchSize = 900;
 
     public static async Task<WorkspaceImportSummary> SaveAsync(
         KnowledgeDbContext db, Guid workspaceId, WorkspaceExportDocument document, DateTimeOffset now,
@@ -27,11 +28,11 @@ internal static class WorkspaceImportWriter
         }
 
         var articleIds = await FindRemapsAsync(db.KnowledgeNodes.Select(node => node.Id),
-            document.Articles.Select(article => article.Id).ToArray(), cancellationToken);
+            document.Articles.Select(article => article.Id).ToArray(), batchForSqlite: !postgres, cancellationToken);
         var revisionIds = await FindRemapsAsync(db.KnowledgeRevisions.Select(revision => revision.Id),
-            document.Revisions.Select(revision => revision.Id).ToArray(), cancellationToken);
+            document.Revisions.Select(revision => revision.Id).ToArray(), batchForSqlite: !postgres, cancellationToken);
         var relationIds = await FindRemapsAsync(db.KnowledgeRelations.Select(relation => relation.Id),
-            document.Relations.Select(relation => relation.Id).ToArray(), cancellationToken);
+            document.Relations.Select(relation => relation.Id).ToArray(), batchForSqlite: !postgres, cancellationToken);
 
         var actorIds = document.Articles.Select(article => article.CreatedBy)
             .Concat(document.Revisions.Select(revision => revision.CreatedBy))
@@ -93,25 +94,30 @@ internal static class WorkspaceImportWriter
     }
 
     private static async Task<Dictionary<Guid, Guid>> FindRemapsAsync(
-        IQueryable<Guid> persistedIds, Guid[] incomingIds, CancellationToken cancellationToken)
+        IQueryable<Guid> persistedIds, Guid[] incomingIds, bool batchForSqlite, CancellationToken cancellationToken)
     {
         if (incomingIds.Length == 0)
         {
             return [];
         }
 
-        var collisions = await persistedIds.Where(id => incomingIds.Contains(id)).ToListAsync(cancellationToken);
+        // SQLite can bind one parameter per ID. Bound each lookup within the import transaction.
+        IEnumerable<Guid[]> batches = batchForSqlite ? incomingIds.Chunk(SqliteIdLookupBatchSize) : [incomingIds];
         var reserved = incomingIds.ToHashSet();
-        var remaps = new Dictionary<Guid, Guid>(collisions.Count);
-        foreach (var collision in collisions)
+        var remaps = new Dictionary<Guid, Guid>();
+        foreach (var batch in batches)
         {
-            var replacement = Guid.NewGuid();
-            while (!reserved.Add(replacement))
+            var collisions = await persistedIds.Where(id => batch.Contains(id)).ToListAsync(cancellationToken);
+            foreach (var collision in collisions)
             {
-                replacement = Guid.NewGuid();
-            }
+                var replacement = Guid.NewGuid();
+                while (!reserved.Add(replacement))
+                {
+                    replacement = Guid.NewGuid();
+                }
 
-            remaps.Add(collision, replacement);
+                remaps.Add(collision, replacement);
+            }
         }
 
         return remaps;

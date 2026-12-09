@@ -123,6 +123,7 @@ public sealed partial class ArticleEndpointTests
         var fixture = PortableDocument();
         var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
         var record = fixture.Articles[0];
+        var archived = fixture.Articles[1];
         var link = fixture.Relations[0];
         var url = $"/api/workspaces/{workspaceId:D}/import";
         var foreignId = Guid.NewGuid();
@@ -148,6 +149,12 @@ public sealed partial class ArticleEndpointTests
             (fixture with { Revisions = [.. fixture.Revisions, fixture.Revisions[0]] }, "revisions"),
             (fixture with { Revisions = [fixture.Revisions[0] with { Version = 3 }, .. fixture.Revisions.Skip(1)] }, "revisions"),
             (fixture with { StructureChanges = [fixture.StructureChanges[0]] }, "structureChanges"),
+            (fixture with
+            {
+                Articles = [record, archived with { ParentId = record.Id, StructureVersion = 3 }, fixture.Articles[2]],
+                StructureChanges = [.. fixture.StructureChanges,
+                    new(archived.Id, 2, 3, "move", null, record.Id, null, null, archived.CreatedAt.AddMinutes(4), archived.CreatedBy)],
+            }, "structureChanges"),
             (fixture with { Relations = [link with { TargetId = foreignId }] }, "relations"),
             (fixture with { Relations = [link, link] }, "relations"),
             (fixture with { Relations = [link, link with { Id = Guid.NewGuid(), SourceId = link.TargetId, TargetId = link.SourceId }] }, "relations"),
@@ -199,6 +206,51 @@ public sealed partial class ArticleEndpointTests
             Assert.Equal(new WorkspaceImportSummary(workspaceId, 0, 0, 0, 0, 0, 0, 0),
                 await response.Content.ReadFromJsonAsync<WorkspaceImportSummary>());
         }
+    }
+
+    [Fact]
+    public async Task WorkspaceImport_SqliteRestoresLargeRevisionHistoryWithCollisionsAcrossBatches()
+    {
+        await using var factory = new ArticleApiFactory();
+        using var client = factory.CreateClient();
+        var fixture = PortableDocument();
+        var sourceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        using var source = await client.PostAsJsonAsync($"/api/workspaces/{sourceId:D}/import", fixture);
+        Assert.Equal(HttpStatusCode.OK, source.StatusCode);
+
+        const int revisionCount = 33_000;
+        const string currentMarkdown = "# Imported current revision\r\n\r\n- Exact Markdown  \n";
+        var template = fixture.Articles[0];
+        var articleId = Guid.NewGuid();
+        var revisions = Enumerable.Range(1, revisionCount)
+            .Select(version => new WorkspaceExportRevision(Guid.NewGuid(), articleId, version, "Large history", "",
+                template.CreatedAt, template.CreatedBy)).ToArray();
+        revisions[0] = revisions[0] with { Id = fixture.Revisions[0].Id };
+        revisions[^1] = revisions[^1] with { Id = fixture.Revisions[1].Id, ContentMarkdown = currentMarkdown };
+        var document = fixture with
+        {
+            Articles = [template with { Id = articleId, CurrentRevisionId = revisions[^1].Id }],
+            Revisions = revisions,
+            StructureChanges = [],
+            Relations = [],
+        };
+
+        var destinationId = await CreateImportWorkspaceAsync(client, "Large import");
+        var path = $"/api/workspaces/{destinationId:D}";
+        using var result = await client.PostAsJsonAsync($"{path}/import", document);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Equal(new WorkspaceImportSummary(destinationId, 1, revisionCount, 0, 0, 0, 2, 0),
+            await result.Content.ReadFromJsonAsync<WorkspaceImportSummary>());
+
+        using var read = await ReadJsonAsync(await client.GetAsync($"{path}/articles/{articleId:D}"));
+        var current = CurrentRevision(read);
+        Assert.Equal(articleId, Id(read.RootElement));
+        Assert.Equal(revisionCount, current.GetProperty("version").GetInt32());
+        Assert.Equal(currentMarkdown, current.GetProperty("contentMarkdown").GetString());
+        Assert.NotEqual(revisions[^1].Id, Id(current));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+        Assert.Equal(revisionCount, await db.KnowledgeRevisions.CountAsync(revision => revision.WorkspaceId == destinationId));
     }
 
     [Theory]

@@ -67,7 +67,8 @@ The initial structure version is 1. Each audit record increments it by one. `mov
 `previousParentId` and `parentId` and have both status fields set to `null`. `archive` and `restore`
 records have both parent fields set to `null` and record their previous and new statuses. The
 audit sequence starts from the initial parent and `active` status and ends at the Article's
-current structure version, parent, and explicit status.
+current structure version, parent, and explicit status. Each `move` must occur while the Article
+is explicitly `active` in that sequence.
 
 Relations reference Article IDs in the same file. `depends_on` and `supersedes` point from
 `sourceId` to `targetId`. `relates_to` is symmetric and stores the lower UUID in `sourceId`.
