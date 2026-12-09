@@ -2,6 +2,17 @@
 
 ## Download a workspace
 
+In the web client, choose an owned workspace in **Active workspace**, then select **Download
+workspace export**. The browser saves the server's attachment as `workspace-{workspaceId}.json`.
+The button shows **Preparing workspace export…** until the response is ready. Switching workspaces
+cancels a pending export. The file contains saved workspace data, and any unsaved Article draft
+stays in the editor.
+
+If export fails, the web client shows the server's reason and leaves the download action available
+to retry. An incomplete export also identifies the affected Article by its UUID.
+
+### Download through HTTP
+
 Call `GET /api/workspaces/{workspaceId}/export` with the lowercase, hyphenated UUID of a workspace
 you own. Discover the ID with `GET /api/workspaces` or use the ID returned when creating the
 workspace. For a local server listening on port 5080, set `workspace_id` to the chosen UUID and run

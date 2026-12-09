@@ -15,8 +15,9 @@ history, and create and list typed relations in the same SQLite installation. [L
 In the web client, search current titles and Markdown from the keyboard, use Article context to
 manage hierarchy and relations, and compare or restore revisions. [Web workflows](docs/frontend.md)
 
-The workspace HTTP API can open the exact revision returned by search. Owners can also download and
-import a versioned workspace file. [Search contract](docs/knowledge-contracts.md#workspace-article-search) ·
+The workspace HTTP API can open the exact revision returned by search. Owners can download a
+versioned workspace file from the workspace picker and import it through HTTP.
+[Search contract](docs/knowledge-contracts.md#workspace-article-search) ·
 [Workspace portability](docs/workspace-portability.md)
 
 ## Prerequisites and setup
