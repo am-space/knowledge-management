@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
-import type { Article, ArticleSearchHit, ArticleSummary } from './articleClient'
+import type { Article, ArticleRelation, ArticleSearchHit, ArticleSummary } from './articleClient'
 import type { Workspace } from './workspaceClient'
 
 const createdAt = '2026-08-31T17:00:00Z'
@@ -14,7 +14,7 @@ const preferenceKey = 'knowledge.activeWorkspaceId'
 function fixture(lastDigit: number, title: string, parent: Article | null = null, workspace = personal): Article {
   const id = `8a73e7fc-58e8-463b-9f3d-d2d641380ad${lastDigit}`
   return {
-    id, workspaceId: workspace.id, parentId: parent?.id ?? null, type: 'article', createdAt, createdBy,
+    id, workspaceId: workspace.id, parentId: parent?.id ?? null, type: 'article', status: 'active', structureVersion: 1, createdAt, createdBy,
     currentRevision: { id, version: 1, title, contentMarkdown: `# ${title}\n`, createdAt, createdBy },
   }
 }
@@ -105,6 +105,29 @@ const edit = (value: string) => {
 const click = (name: string) => fireEvent.click(button(name))
 const searchDialog = () => within(screen.getByRole('dialog', { name: 'Search articles' }))
 const historyDialog = () => within(screen.getByRole('dialog', { name: 'Revision history' }))
+const contextDialog = () => within(screen.getByRole('dialog', { name: 'Article context' }))
+const recoveryDialog = () => within(screen.getByRole('dialog', { name: 'Article recovery' }))
+
+function structure({ id, workspaceId, parentId, status, structureVersion }: Article) {
+  return { id, workspaceId, parentId, status, structureVersion }
+}
+
+function context(article: Article, ancestors: Article[] = []) {
+  return json({ article: structure(article), hasMoreAncestors: false,
+    ancestors: ancestors.map(({ id, parentId, currentRevision }) => ({ id, parentId, title: currentRevision.title })) })
+}
+
+function problem(type: string, status: number, extra?: object) {
+  return json({ type: `urn:knowledge:problem:${type}`, ...extra }, status)
+}
+
+async function pickTarget(label: string, article: Article) {
+  fireEvent.click(contextDialog().getByRole('button', { name: label }))
+  const picker = within(screen.getByRole('dialog', { name: label }))
+  fireEvent.change(picker.getByRole('textbox', { name: 'Title or Markdown' }), { target: { value: article.currentRevision.title } })
+  fireEvent.click(picker.getByRole('button', { name: 'Search' }))
+  fireEvent.click(await picker.findByRole('button', { name: `${article.currentRevision.title}, revision 1` }))
+}
 
 function submitSearch(query: string) {
   fireEvent.change(searchDialog().getByRole('textbox', { name: 'Title or Markdown' }), { target: { value: query } })
@@ -720,6 +743,220 @@ test('confirms restore, handles stale state, and keeps the unsaved draft after a
   expect(title()).toHaveValue('Draft title')
   expect(source()).toHaveValue('Draft Markdown  \n')
   expect(button('Save')).toBeEnabled()
+})
+
+test('refreshes stale article context before moving and preserves the content draft and revision', async () => {
+  const first = deferredResponse()
+  const childPath = articlePath(personal, child)
+  const changes: object[] = []
+  let latest = child
+  let views = 0
+  mockServer((url, init) => {
+    if (url.pathname === `${childPath}/context`) {
+      if (views++ === 0) return first.promise
+      return context(latest, latest.parentId ? [root] : [])
+    }
+    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null })
+    if (url.pathname === `${articlePath(personal)}/search`) {
+      return json({ items: [searchHit(child), searchHit(distant)], nextCursor: null })
+    }
+    if (url.pathname === `${childPath}/parent` && init?.method === 'PUT') {
+      changes.push(JSON.parse(String(init.body)))
+      if (changes.length === 1) return problem('article-not-found', 404)
+      if (changes.length === 2) return problem('hierarchy-conflict', 409)
+      if (changes.length === 3) {
+        latest = { ...latest, structureVersion: 4 }
+        return problem('structure-conflict', 409, { currentStructureVersion: 4 })
+      }
+      latest = { ...latest, parentId: null, structureVersion: 5 }
+      return json(structure(latest))
+    }
+    if (url.pathname === articlePath(personal) && latest.parentId === null) {
+      const parent = url.searchParams.get('parentId')
+      return list(parent ? [] : [summary(root), summary(sibling), summary(latest)])
+    }
+  })
+  render(<App />)
+  await row('First article')
+  click('Expand First article')
+  fireEvent.click(await row('Nested article'))
+  await waitFor(() => expect(title()).toHaveFocus())
+  fireEvent.input(title(), { target: { value: 'Draft title' } })
+  edit('Draft body  \n')
+  const launcher = button('Article context')
+  fireEvent.click(launcher)
+  expect(contextDialog().getByText('Loading article context…')).toBeVisible()
+  await act(async () => first.resolve(json({ title: 'Context unavailable.' }, 503)))
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('Context unavailable.')
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Refresh context' }))
+  const path = await contextDialog().findByRole('navigation', { name: 'Article path' })
+  expect(within(path).getByRole('button', { name: 'First article' })).toBeVisible()
+  expect(within(path).getByText('Nested article')).toHaveAttribute('aria-current', 'page')
+  expect(contextDialog().getByText('Revision 1')).toBeVisible()
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Move article' }))
+  await pickTarget('Choose new parent', distant)
+  const move = contextDialog().getByRole('button', { name: 'Move to selected parent' })
+  fireEvent.click(move)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('The article or destination is unavailable')
+  fireEvent.click(move)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('cannot be moved under one of its descendants')
+  fireEvent.click(move)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('now at structure version 4')
+  expect(move).toBeDisabled()
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Refresh context' }))
+  fireEvent.click(await contextDialog().findByRole('button', { name: 'Move article' }))
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Move to workspace root' }))
+  await contextDialog().findByText('Article moved to the workspace root.')
+  const movedPath = await contextDialog().findByRole('navigation', { name: 'Article path' })
+  expect(within(movedPath).queryByRole('button', { name: 'First article' })).not.toBeInTheDocument()
+  expect(changes).toEqual([
+    { parentId: distant.id, expectedStructureVersion: 1 }, { parentId: distant.id, expectedStructureVersion: 1 },
+    { parentId: distant.id, expectedStructureVersion: 1 }, { parentId: null, expectedStructureVersion: 4 },
+  ])
+  fireEvent.keyDown(contextDialog().getByRole('button', { name: 'Close' }), { key: 'Escape' })
+  expect(await row('Nested article')).toHaveAttribute('aria-current', 'true')
+  expect(launcher).toHaveFocus()
+  expect(title()).toHaveValue('Draft title')
+  expect(source()).toHaveValue('Draft body  \n')
+})
+
+test('shows relation directions, handles relation conflicts, and navigates to a related article through the draft guard', async () => {
+  const path = articlePath(personal, root)
+  const outgoing: ArticleRelation = { id: 'existing', workspaceId: personal.id, sourceId: root.id, targetId: sibling.id,
+    type: 'depends_on', direction: 'outgoing', createdAt, createdBy }
+  const incoming: ArticleRelation = { ...outgoing, id: 'incoming', sourceId: child.id, targetId: root.id, direction: 'incoming' }
+  const created: ArticleRelation = { ...outgoing, id: 'created', type: 'supersedes' }
+  let relations = [outgoing, incoming]
+  let createCount = 0
+  let removed = ''
+  let openFailure = false
+  mockServer((url, init) => {
+    if (url.pathname === `${path}/context`) return context(root)
+    if (url.pathname === `${path}/relations`) {
+      if (init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ type: 'supersedes', targetId: sibling.id })
+        createCount++
+        if (createCount === 1) return problem('relation-conflict', 409, { reason: 'duplicate' })
+        if (createCount === 2) return problem('relation-conflict', 409, { reason: 'cycle' })
+        relations = [...relations, created]
+        return json(created, 201)
+      }
+      return url.searchParams.has('cursor') ? json({ items: relations.slice(1), nextCursor: null })
+        : json({ items: relations.slice(0, 1), nextCursor: 'next' })
+    }
+    if (url.pathname === `${articlePath(personal)}/search`) return json({ items: [searchHit(sibling)], nextCursor: null })
+    if (url.pathname === `/api/workspaces/${personal.id}/relations/${created.id}` && init?.method === 'DELETE') {
+      removed = created.id
+      relations = relations.filter((relation) => relation.id !== removed)
+      return new Response(null, { status: 204 })
+    }
+    if (openFailure && url.pathname === articlePath(personal, sibling)) return problem('article-not-found', 404)
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<App />)
+  await openFirst()
+  edit('Keep this draft')
+  click('Article context')
+  expect(await contextDialog().findByText('Depends on', { selector: 'p' })).toBeVisible()
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Load more relations' }))
+  expect(await contextDialog().findByText('Required by')).toBeVisible()
+  fireEvent.change(contextDialog().getByRole('combobox', { name: 'Relation type' }), { target: { value: 'supersedes' } })
+  await pickTarget('Choose related article', sibling)
+  const create = contextDialog().getByRole('button', { name: 'Create relation' })
+  fireEvent.click(create)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('This relation already exists.')
+  fireEvent.click(create)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('This relation would create a cycle.')
+  fireEvent.click(create)
+  await contextDialog().findByText('Relation created.')
+  fireEvent.click(await contextDialog().findByRole('button', { name: 'Load more relations' }))
+  fireEvent.click(await contextDialog().findByRole('button', { name: 'Remove relation supersedes Second article' }))
+  await contextDialog().findByText('Relation removed.')
+  expect(removed).toBe(created.id)
+  const related = await contextDialog().findByRole('button', { name: 'Second article' })
+  confirm.mockReturnValueOnce(false)
+  fireEvent.click(related)
+  expect(contextDialog().queryByRole('alert')).not.toBeInTheDocument()
+  openFailure = true
+  fireEvent.click(related)
+  expect(await contextDialog().findByRole('alert')).toHaveTextContent('Article not found or unavailable.')
+  openFailure = false
+  fireEvent.click(related)
+  await waitFor(() => {
+    expect(title()).toHaveValue('Second article')
+    expect(title()).toHaveFocus()
+  })
+})
+
+test('uses recovery metadata for an inherited archive and keeps a blocked draft through ancestor restoration', async () => {
+  const archivedRoot: Article = { ...root, status: 'archived', structureVersion: 2 }
+  const childPath = articlePath(personal, child)
+  let archived = false
+  const writes: object[] = []
+  mockServer((url, init) => {
+    if (url.pathname === `${childPath}/context`) return archived ? problem('article-not-found', 404) : context(child, [root])
+    if (url.pathname === `${childPath}/recovery`) return json({ ...structure(child), effectiveStatus: archived ? 'archived' : 'active' })
+    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null })
+    if (url.pathname === `${articlePath(personal)}/recovery`) {
+      const item = archived ? archivedRoot : root
+      return json({ items: [{ ...summary(item, true), ...structure(item), effectiveStatus: item.status }], nextCursor: null })
+    }
+    if (url.pathname === `${articlePath(personal, root)}/status` && init?.method === 'PUT') {
+      writes.push(JSON.parse(String(init.body)))
+      archived = false
+      return json({ ...structure(root), structureVersion: 3 })
+    }
+  })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  render(<App />)
+  await row('First article')
+  click('Expand First article')
+  fireEvent.click(await row('Nested article'))
+  await waitFor(() => expect(title()).toHaveFocus())
+  edit('Draft under a blocked ancestor')
+  archived = true
+  click('Article context')
+  expect(await contextDialog().findByText('Archived by ancestor')).toBeVisible()
+  expect(contextDialog().queryByRole('button', { name: 'Restore article' })).not.toBeInTheDocument()
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Close' }))
+  expect(source()).toHaveAttribute('readonly')
+  expect(button('Save')).toBeDisabled()
+  click('Article recovery')
+  fireEvent.click(await recoveryDialog().findByRole('button', { name: 'Restore First article' }))
+  await recoveryDialog().findByText('Restored “First article”.')
+  fireEvent.click(recoveryDialog().getByRole('button', { name: 'Close' }))
+  expect(source()).not.toHaveAttribute('readonly')
+  expect(source()).toHaveValue('Draft under a blocked ancestor')
+  expect(button('Save')).toBeEnabled()
+  expect(writes).toEqual([{ status: 'active', expectedStructureVersion: 2 }])
+})
+
+test('ignores a recovery read superseded by a fresh article context', async () => {
+  const pending = deferredResponse()
+  const path = articlePath(personal, root)
+  let visits = 0
+  let recoverySignal: AbortSignal | undefined
+  mockServer((url, init) => {
+    if (url.pathname === `${path}/context`) return visits++ === 0 ? problem('article-not-found', 404) : context(root)
+    if (url.pathname === `${path}/recovery`) {
+      recoverySignal = init?.signal ?? undefined
+      return pending.promise
+    }
+    if (url.pathname === `${path}/relations`) return json({ items: [], nextCursor: null })
+  })
+  render(<App />)
+  await openFirst()
+  edit('Draft stays editable')
+  click('Article context')
+  await waitFor(() => expect(recoverySignal).toBeDefined())
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Refresh context' }))
+  expect(await contextDialog().findByText('Active')).toBeVisible()
+  expect(recoverySignal?.aborted).toBe(true)
+  await act(async () => pending.resolve(json({ ...structure(root), status: 'archived', effectiveStatus: 'archived' })))
+  expect(contextDialog().queryByText('Archived')).not.toBeInTheDocument()
+  fireEvent.click(contextDialog().getByRole('button', { name: 'Close' }))
+  expect(source()).not.toHaveAttribute('readonly')
+  expect(source()).toHaveValue('Draft stays editable')
 })
 
 test('a late root page cannot replace a newer saved title and version', async () => {

@@ -60,6 +60,8 @@ by Git, and uploaded on CI failure. They contain synthetic test data.
 | Restore attributes the new revision to the restoring actor, competes with edits under the same version check, and rolls back an append when the current-pointer write fails | `ArticleServiceTests.RevisionRestore_*` on both providers |
 | Revision history loading, pagination and retry, exact source and metadata, canceled confirmation, and stale restore with an intact draft | `src/Knowledge.Web/src/App.test.tsx` |
 | Keyboard revision comparison, exact Markdown through preview and persistence for a large document, and confirmed restore after a real concurrent edit | `tests/Knowledge.E2E.Tests/article-history.spec.js` against SQLite |
+| Context retry, missing and cyclic move destinations, stale move refresh, typed relation pagination and conflicts, draft-guarded related navigation, and inherited archive recovery | `src/Knowledge.Web/src/App.test.tsx` |
+| Keyboard context and target selection, directed relation creation and exact removal, concurrent move, and archive and ancestor-first recovery with an intact draft | `tests/Knowledge.E2E.Tests/article-context.spec.js` against SQLite |
 | Article search across content that exceeds PostgreSQL's native vector size | `ArticleEndpointTests` on PostgreSQL |
 | Search dialog states, continuation retry, ignored late responses, and draft safety when opening a match | `src/Knowledge.Web/src/App.test.tsx` |
 | Keyboard search and open for a nested Markdown match in the active workspace, including draft confirmation and focus | `tests/Knowledge.E2E.Tests/article-search.spec.js` against SQLite |

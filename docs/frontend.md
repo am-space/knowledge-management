@@ -120,6 +120,50 @@ source and confirm again against the refreshed version to retry.
 
 See the [Article revision history contract](knowledge-contracts.md#article-revision-history).
 
+### Article context and relations
+
+Open **Article context** from a saved Article to see its ancestor path, the editor's revision, and
+the Article's status. Select an ancestor or a related Article to open it. This uses the same
+unsaved-draft confirmation as the tree. Declining the confirmation or a failed open leaves the
+context and draft available. For paths longer than the server's 100-ancestor limit, open the first
+listed ancestor to continue toward the root.
+
+**Related articles** groups visible relations by the other Article. **Relates to** is symmetric.
+**Depends on** and **Supersedes** point from the open Article when created. The reverse directions
+appear as **Required by** and **Superseded by**. To add a relation, choose its type and search for a
+saved Article in the active workspace, then select **Create relation**. Each **Remove** action
+confirms and removes that specific relation. Older loaded links remain visible when a continuation
+fails and can be retried. Duplicate links, directed cycles, and unavailable or archived endpoints
+have distinct feedback. **Refresh relations** reads the latest visible edges.
+
+### Move, archive, and recovery
+
+In **Article context**, open **Move article** and search for a new parent, or move to the workspace
+root. The server validates the destination and checks the structure version observed by the
+context view. If another writer changed it, use **Refresh context**, then choose the operation
+again. On success, the context and tree refresh. Moving preserves the Article identity, its
+descendants, its content revision, and any unsaved title or Markdown.
+
+**Archive article** asks for confirmation, then hides the Article and its descendants from ordinary
+navigation and search. An open draft stays visible and read-only with saving and revision history
+unavailable until the branch is restored. An explicitly archived Article can be restored in its
+context if its ancestors are active.
+
+Open **Article recovery** from the workspace tree or an archived context and browse from the roots
+into a branch. Recovery lists both active and archived Articles with their revision and effective
+status, so active ancestors and descendants hidden by archive are discoverable. Restore a blocking
+ancestor before restoring any explicitly archived descendant. An inherited archive clears when
+its ancestors are restored, and an explicitly archived descendant still needs its own restore.
+Recovery writes use the observed structure version and offer **Refresh recovery** for a stale view.
+Continuations can be loaded and retried. On restore, the refreshed tree uses the original Article
+and revision IDs. An open draft can resume editing with its original content-concurrency token.
+
+The context and recovery views open as dialogs, full screen on narrow layouts. Use **Tab** to move
+through controls, **Enter** to activate them, and **Escape** to close and return focus to the
+launcher. The destination pickers use the same keyboard search as the workspace tree.
+
+See the [Article structure and relation contracts](knowledge-contracts.md#article-structure-and-relation-contracts).
+
 ## Browser verification
 
 `scripts/verify.sh --e2e` runs Chromium against Vite, ASP.NET Core, and a temporary SQLite database.
@@ -138,6 +182,11 @@ The revision history workflow exercises a document with 1,200 sections through t
 preview, save, exact comparison, restore, and reopen. It verifies keyboard access, history retry,
 and draft preservation across a real concurrent write in SQLite. Component tests cover pagination,
 metadata, exact whitespace, canceled confirmation, and restore failures.
+
+The context browser workflow verifies typed relations, keyboard destination selection, a concurrent
+move, and ancestor-first archive recovery while preserving a draft. It runs in narrow dark and
+desktop light layouts against SQLite. Component tests cover failed context loads, invalid move
+destinations, stale structure versions, relation conflicts, and draft-safe navigation and recovery.
 
 ## Client boundaries
 

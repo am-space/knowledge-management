@@ -9,11 +9,15 @@ import SearchOutlined from '@mui/icons-material/SearchOutlined'
 import { Alert, AppBar, Box, Button, Chip, CircularProgress, CssBaseline, Divider, Paper, Stack, Tab, Tabs, TextField, ThemeProvider, Toolbar, Typography, createTheme, useMediaQuery } from '@mui/material'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import ArticleContextDialog from './ArticleContextDialog'
 import ArticleHistoryDialog from './ArticleHistoryDialog'
+import ArticleRecoveryDialog from './ArticleRecoveryDialog'
 import ArticleSearchDialog from './ArticleSearchDialog'
 import ArticleTree, { type ArticleParent, type RevealTarget } from './ArticleTree'
 import WorkspacePanel from './WorkspacePanel'
-import { createArticle, getArticle, listArticles, restoreArticleRevision, updateArticle, type Article, type ArticlePage, type ArticleRevision } from './articleClient'
+import { createArticle, getArticle, getArticleRecovery, listArticles, moveArticle, restoreArticleRevision, setArticleStatus, updateArticle,
+  type Article, type ArticlePage, type ArticleRecoveryState, type ArticleRevision, type ArticleStatus } from './articleClient'
+import type { ChangeArticleStructure, RunArticleWrite } from './articleManagement'
 import { getReadiness } from './healthClient'
 import { ApiError, errorMessage, normalizeError } from './httpClient'
 import { usePagedList } from './usePagedList'
@@ -22,8 +26,8 @@ import { readWorkspacePreference, rememberWorkspace } from './workspacePreferenc
 
 type ConnectionState = 'checking' | 'connected' | 'unavailable'
 type EditorMode = 'source' | 'preview'
-type Editor = { kind: 'new'; parent: ArticleParent | null } | { kind: 'existing'; article: Article }
-type Destination = { kind: 'workspace'; id: string } | { kind: 'article'; id: string; fromSearch?: true }
+type Editor = { kind: 'new'; parent: ArticleParent | null } | { kind: 'existing'; article: Article; effectiveStatus: ArticleStatus }
+type Destination = { kind: 'workspace'; id: string } | { kind: 'article'; id: string; source?: 'search' | 'context' }
 type Draft = { title: string; contentMarkdown: string }
 const emptyDraft: Draft = { title: '', contentMarkdown: '' }
 
@@ -41,12 +45,14 @@ export default function App() {
   const [scope, setScope] = useState<{ workspaceId: string; roots: ArticlePage; generation: number } | null>(null)
   const [knownArticles, setKnownArticles] = useState(new Map<string, Pick<ArticleRevision, 'title' | 'version'>>())
   const [createdChildren, setCreatedChildren] = useState(new Map<string | null, RevealTarget>())
+  const [treeRefresh, setTreeRefresh] = useState(0)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [mode, setMode] = useState<EditorMode>('source')
   const [saving, setSaving] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [management, setManagement] = useState<'context' | 'recovery' | null>(null)
   const [opening, setOpening] = useState<Destination | null>(null)
   const [saveError, setSaveError] = useState<ApiError | null>(null)
   const [navigationError, setNavigationError] = useState<{ error: ApiError; destination?: Destination } | null>(null)
@@ -58,15 +64,20 @@ export default function App() {
   const titleInput = useRef<HTMLInputElement>(null)
   const searchButton = useRef<HTMLButtonElement>(null)
   const historyButton = useRef<HTMLButtonElement>(null)
-  const [focusRequest, setFocusRequest] = useState<{ target: 'title' | 'search' | 'history' }>()
+  const contextButton = useRef<HTMLButtonElement>(null)
+  const recoveryButton = useRef<HTMLButtonElement>(null)
+  const [focusRequest, setFocusRequest] = useState<{ target: 'title' | 'search' | 'history' | 'context' | 'recovery' }>()
 
   const selected = editor?.kind === 'existing' ? editor.article : null
+  const selectedArchived = editor?.kind === 'existing' && editor.effectiveStatus === 'archived'
   const original = selected?.currentRevision ?? emptyDraft
   const dirty = editor !== null && (draft.title !== original.title || draft.contentMarkdown !== original.contentMarkdown)
   const editorBusy = saving || opening !== null
-  const searchOpening = opening?.kind === 'article' && opening.fromSearch === true
+  const searchOpening = opening?.kind === 'article' && opening.source === 'search'
+  const contextOpening = opening?.kind === 'article' && opening.source === 'context'
   const failedDestination = navigationError?.destination
-  const searchOpenError = failedDestination?.kind === 'article' && failedDestination.fromSearch ? navigationError?.error : undefined
+  const searchOpenError = failedDestination?.kind === 'article' && failedDestination.source === 'search' ? navigationError?.error : undefined
+  const contextOpenError = failedDestination?.kind === 'article' && failedDestination.source === 'context' ? navigationError?.error : undefined
   const workspaces = new Map(directory.items.map((workspace) => [workspace.id, workspace]))
   for (const workspace of knownWorkspaces.values()) workspaces.set(workspace.id, workspace)
 
@@ -88,6 +99,8 @@ export default function App() {
     if (focusRequest?.target === 'title') titleInput.current?.focus()
     if (focusRequest?.target === 'search') searchButton.current?.focus()
     if (focusRequest?.target === 'history') historyButton.current?.focus()
+    if (focusRequest?.target === 'context') contextButton.current?.focus()
+    if (focusRequest?.target === 'recovery') recoveryButton.current?.focus()
   }, [focusRequest])
 
   useEffect(() => {
@@ -106,14 +119,14 @@ export default function App() {
 
   const adoptArticle = (article: Article, keepDraft = false) => {
     const { title, contentMarkdown, version } = article.currentRevision
-    setEditor({ kind: 'existing', article })
+    setEditor({ kind: 'existing', article, effectiveStatus: article.status })
     if (!keepDraft) setDraft({ title, contentMarkdown })
     setKnownArticles((current) => new Map(current).set(article.id, { title, version }))
   }
 
   const navigate = async (destination: Destination) => {
     if (destination.kind === 'article' && scope?.generation !== workspaceGeneration.current) return
-    if (destination.kind === 'article' && destination.fromSearch && navigation.current) return
+    if (destination.kind === 'article' && destination.source && navigation.current) return
     if (!canNavigate()) return
     navigation.current?.abort()
     const controller = new AbortController()
@@ -123,6 +136,7 @@ export default function App() {
     try {
       if (destination.kind === 'workspace') {
         setSearchOpen(false)
+        setManagement(null)
         const workspace = await getWorkspace(destination.id, controller.signal)
         if (controller.signal.aborted) return
         const roots = await listArticles(workspace.id, null, null, controller.signal)
@@ -131,6 +145,7 @@ export default function App() {
         setKnownWorkspaces((current) => new Map(current).set(workspace.id, workspace))
         setKnownArticles(new Map())
         setCreatedChildren(new Map())
+        setTreeRefresh(0)
         setEditor(null)
         setDraft(emptyDraft)
         setMode('source')
@@ -141,6 +156,7 @@ export default function App() {
         if (controller.signal.aborted || scope.generation !== workspaceGeneration.current) return
         adoptArticle(article)
         setSearchOpen(false)
+        setManagement(null)
         setFocusRequest({ target: 'title' })
         setStatus(`Opened revision ${article.currentRevision.version}`)
       }
@@ -186,7 +202,7 @@ export default function App() {
   }
 
   const save = async () => {
-    if (write.current || navigation.current || historyOpen || !editor || scope?.generation !== workspaceGeneration.current) return
+    if (write.current || navigation.current || historyOpen || management || selectedArchived || !editor || scope?.generation !== workspaceGeneration.current) return
     const controller = new AbortController()
     write.current = controller
     setSaving(true)
@@ -248,6 +264,70 @@ export default function App() {
     }
   }
 
+  const refreshTree = () => {
+    setCreatedChildren(new Map())
+    setTreeRefresh((current) => current + 1)
+  }
+
+  const applyStructure = ({ effectiveStatus, ...structure }: ArticleRecoveryState) => {
+    setEditor((current) => {
+      if (current?.kind !== 'existing' || current.article.id !== structure.id || current.article.workspaceId !== structure.workspaceId ||
+        current.article.structureVersion > structure.structureVersion) return current
+      return { kind: 'existing', article: { ...current.article, ...structure }, effectiveStatus }
+    })
+  }
+
+  const observeStructure = (observed: ArticleRecoveryState) => {
+    if (selected && (observed.structureVersion > selected.structureVersion || (observed.effectiveStatus === 'archived') !== selectedArchived)) {
+      refreshTree()
+    }
+    applyStructure(observed)
+  }
+
+  const runManagementWrite: RunArticleWrite = async (operation) => {
+    if (!scope || scope.generation !== workspaceGeneration.current || write.current || navigation.current) {
+      throw new ApiError('server', 'Wait for the current article operation to finish and try again.')
+    }
+    const controller = new AbortController()
+    write.current = controller
+    setSaving(true)
+    try { return await operation(controller.signal) }
+    finally {
+      if (!controller.signal.aborted) {
+        write.current = null
+        setSaving(false)
+      }
+    }
+  }
+
+  const changeStructure: ChangeArticleStructure = (structure, change) => runManagementWrite(async (signal) => {
+    const result = 'parentId' in change ? await moveArticle(structure, change.parentId, signal) : await setArticleStatus(structure, change.status, signal)
+    if (signal.aborted) return
+    applyStructure({ ...result, effectiveStatus: result.status })
+    refreshTree()
+    const operation = 'parentId' in change ? 'Article moved.' : change.status === 'archived' ? 'Article archived.' : 'Article restored.'
+    setStatus(dirty ? `${operation} Your unsaved draft is preserved.` : operation)
+    if (selected && selectedArchived && result.id !== selected.id) {
+      try {
+        const observed = await getArticleRecovery(selected.workspaceId, selected.id, signal)
+        if (!signal.aborted) applyStructure(observed)
+      } catch {
+        if (!signal.aborted) setStatus(`${operation} Open Article context to refresh the editor’s status.`)
+      }
+    }
+  })
+
+  const closeManagement = () => {
+    if (contextOpening) {
+      navigation.current?.abort()
+      navigation.current = null
+      setOpening(null)
+    }
+    if (contextOpenError) setNavigationError(null)
+    if (management) setFocusRequest({ target: management })
+    setManagement(null)
+  }
+
   const openArticle = (id: string) => void navigate({ kind: 'article', id })
   const clearSearchOpenError = () => {
     if (searchOpenError) setNavigationError(null)
@@ -292,15 +372,17 @@ export default function App() {
           </Stack>
           <Button ref={searchButton} variant="outlined" fullWidth startIcon={<SearchOutlined />} aria-haspopup="dialog"
             disabled={editorBusy} onClick={() => setSearchOpen(true)} sx={{ my: 1, justifyContent: 'flex-start' }}>Search articles</Button>
+          <Button ref={recoveryButton} fullWidth aria-haspopup="dialog" disabled={editorBusy} onClick={() => setManagement('recovery')}
+            sx={{ mb: 1, justifyContent: 'flex-start' }}>Article recovery</Button>
           <Box sx={{ maxHeight: { xs: '38vh', md: '70vh' }, overflowY: 'auto' }}>
-            <ArticleTree key={scope.generation} workspaceId={scope.workspaceId} roots={scope.roots}
+            <ArticleTree key={scope.generation} workspaceId={scope.workspaceId} roots={scope.roots} refreshVersion={treeRefresh}
               selectedId={selected?.id} openingId={opening?.kind === 'article' ? opening.id : undefined}
               locked={saving} knownArticles={knownArticles} createdChildren={createdChildren} onOpen={openArticle} onCreate={beginCreate} />
           </Box>
         </>}
       </Paper>
       <Box sx={{ p: { xs: 2, sm: 3, lg: 5 }, minWidth: 0 }}>
-        {navigationError && !searchOpenError && <Alert severity="error" sx={{ mb: 2 }}>
+        {navigationError && !searchOpenError && !contextOpenError && <Alert severity="error" sx={{ mb: 2 }}>
           {errorMessage(navigationError.error)}
           <Stack direction="row" flexWrap="wrap" gap={1}>
             {navigationError.destination && <Button color="inherit" disabled={saving} onClick={() => {
@@ -322,17 +404,24 @@ export default function App() {
               {selected && <Typography color="text.secondary">Revision {selected.currentRevision.version}</Typography>}
             </Box>
             <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
+              {selected && <Button ref={contextButton} type="button" variant="outlined" aria-haspopup="dialog"
+                disabled={editorBusy} onClick={() => setManagement('context')}>Article context</Button>}
               {selected && <Button ref={historyButton} type="button" variant="outlined" startIcon={<HistoryOutlined />}
-                aria-haspopup="dialog" disabled={editorBusy} onClick={() => setHistoryOpen(true)}>Revision history</Button>}
+                aria-haspopup="dialog" disabled={editorBusy || selectedArchived} onClick={() => setHistoryOpen(true)}>Revision history</Button>}
               <Button type="submit" variant="contained" startIcon={saving && !historyOpen ? <CircularProgress size={18} color="inherit" /> : <SaveOutlined />}
-                disabled={editorBusy || (editor.kind === 'existing' && !dirty)}>{saving && !historyOpen ? 'Saving' : editor.kind === 'new' ? 'Create' : 'Save'}</Button>
+                disabled={editorBusy || selectedArchived || (editor.kind === 'existing' && !dirty)}>{saving && !historyOpen ? 'Saving' : editor.kind === 'new' ? 'Create' : 'Save'}</Button>
             </Stack>
           </Stack>
           {saveError && <Alert id="article-save-error" severity="error" action={saveError.kind === 'conflict' && selected
-            ? <Button color="inherit" startIcon={<RefreshOutlined />} onClick={() => openArticle(selected.id)} disabled={editorBusy}>Reload server version</Button>
+            ? <Button color="inherit" startIcon={<RefreshOutlined />} onClick={() => openArticle(selected.id)} disabled={editorBusy || selectedArchived}>Reload server version</Button>
             : undefined}>{errorMessage(saveError)}</Alert>}
+          {selectedArchived && <Alert severity="info">
+            {selected?.status === 'archived' ? 'This article is archived. Restore it to resume editing.'
+              : 'An ancestor is archived. Restore the ancestor to resume editing.'}
+            {dirty && ' Your unsaved draft is preserved.'}
+          </Alert>}
           <TextField disabled={editorBusy} label="Title" inputRef={titleInput} value={draft.title} required
-            slotProps={{ htmlInput: { maxLength: 500, 'aria-describedby': saveError?.errors.title ? 'article-save-error' : undefined } }} error={Boolean(saveError?.errors.title)}
+            slotProps={{ htmlInput: { readOnly: selectedArchived, maxLength: 500, 'aria-describedby': saveError?.errors.title ? 'article-save-error' : undefined } }} error={Boolean(saveError?.errors.title)}
             onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} />
           <Box>
             <Tabs value={mode} onChange={(_, value: EditorMode) => setMode(value)} aria-label="Article content view">
@@ -342,6 +431,7 @@ export default function App() {
               fullWidth error={Boolean(saveError?.errors.contentMarkdown)} sx={{ mt: 2 }}
               onChange={(event) => setDraft((current) => ({ ...current, contentMarkdown: event.target.value }))}
               slotProps={{ htmlInput: {
+                readOnly: selectedArchived,
                 'aria-describedby': saveError?.errors.contentMarkdown ? 'article-save-error' : undefined,
                 style: { fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace' },
               } }} />
@@ -357,9 +447,15 @@ export default function App() {
     </Box>
     {scope && searchOpen && <ArticleSearchDialog key={scope.generation} workspaceId={scope.workspaceId}
       openingArticle={searchOpening} openError={searchOpenError} onClearOpenError={clearSearchOpenError}
-      onOpen={(id) => void navigate({ kind: 'article', id, fromSearch: true })} onClose={closeSearch} />}
+      onOpen={(hit) => void navigate({ kind: 'article', id: hit.id, source: 'search' })} onClose={closeSearch} />}
     {selected && historyOpen && <ArticleHistoryDialog article={selected} dirty={dirty} restoring={saving}
       onRestore={restoreRevision} onClose={closeHistory} />}
+    {selected && management === 'context' && <ArticleContextDialog key={selected.id} article={selected} dirty={dirty} writing={saving}
+      opening={contextOpening} openError={contextOpenError} onOpen={(id) => void navigate({ kind: 'article', id, source: 'context' })}
+      onObserve={observeStructure} onChange={changeStructure} onWrite={runManagementWrite}
+      onRecovery={() => { setNavigationError(null); setManagement('recovery') }} onClose={closeManagement} />}
+    {scope && management === 'recovery' && <ArticleRecoveryDialog workspaceId={scope.workspaceId} writing={saving}
+      onChange={changeStructure} onClose={closeManagement} />}
     <Box component="footer" role="status" sx={{ position: 'sticky', bottom: 0, px: 2, py: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
       <Typography variant="body2" color="text.secondary">
         {opening ? opening.kind === 'workspace' ? 'Opening workspace…' : 'Opening article…' : status || 'Ready'}

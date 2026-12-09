@@ -22,6 +22,7 @@ export interface RevealTarget {
 interface TreeProps {
   workspaceId: string
   roots: ArticlePage
+  refreshVersion: number
   selectedId?: string
   openingId?: string
   locked: boolean
@@ -39,7 +40,7 @@ export default function ArticleTree(props: TreeProps) {
     return entry?.childId === childId ? entry?.expanded ?? false : Boolean(childId)
   }
 
-  return <ArticleBranch {...props} parentId={null} path={[]} isExpanded={isExpanded} onToggle={(id) => {
+  return <ArticleBranch key={props.refreshVersion} {...props} parentId={null} path={[]} isExpanded={isExpanded} onToggle={(id) => {
     const expanded = !isExpanded(id)
     setExpansion((current) => new Map(current).set(id, { expanded, childId: props.createdChildren.get(id)?.createdId }))
   }} />
@@ -56,7 +57,8 @@ function ArticleBranch(props: BranchProps) {
   const { workspaceId, parentId, path, roots, openingId, selectedId, locked, createdChildren, knownArticles, isExpanded, onToggle, onCreate, onOpen } = props
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) =>
     listArticles(workspaceId, parentId, cursor, signal), [workspaceId, parentId])
-  const page = usePagedList<ArticleSummary, ArticlePage>(fetchPage, parentId === null ? roots : undefined, createdChildren.get(parentId)?.id)
+  const initialPage = parentId === null && props.refreshVersion === 0 ? roots : undefined
+  const page = usePagedList<ArticleSummary, ArticlePage>(fetchPage, initialPage, createdChildren.get(parentId)?.id)
 
   return <>
     <List component="ul" disablePadding aria-label={parentId === null ? 'Root articles' : 'Child articles'}>

@@ -7,14 +7,18 @@ import { usePagedList } from './usePagedList'
 
 interface SearchProps {
   workspaceId: string
+  title?: string
+  excludeId?: string
+  restoreFocus?: boolean
   openingArticle: boolean
   openError?: ApiError
-  onClearOpenError: () => void
-  onOpen: (id: string) => void
+  onClearOpenError?: () => void
+  onOpen: (hit: ArticleSearchHit) => void
   onClose: () => void
 }
 
-export default function ArticleSearchDialog({ workspaceId, openingArticle, openError, onClearOpenError, onOpen, onClose }: SearchProps) {
+export default function ArticleSearchDialog({ workspaceId, title = 'Search articles', excludeId, restoreFocus = false,
+  openingArticle, openError, onClearOpenError, onOpen, onClose }: SearchProps) {
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState<{ query: string; attempt: number } | null>(null)
   const queryInput = useRef<HTMLInputElement>(null)
@@ -35,30 +39,31 @@ export default function ArticleSearchDialog({ workspaceId, openingArticle, openE
     }
   }
 
-  return <Dialog open disableRestoreFocus fullWidth fullScreen={fullScreen} maxWidth="sm" aria-labelledby={titleId} onClose={onClose}>
+  return <Dialog open disableRestoreFocus={!restoreFocus} fullWidth fullScreen={fullScreen} maxWidth="sm" aria-labelledby={titleId}
+    slotProps={restoreFocus ? { transition: { onEntered: () => queryInput.current?.focus() } } : undefined} onClose={onClose}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ pr: 2 }}>
-      <DialogTitle id={titleId}>Search articles</DialogTitle>
+      <DialogTitle id={titleId}>{title}</DialogTitle>
       <Button onClick={onClose}>Close</Button>
     </Stack>
     <DialogContent dividers>
       <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1} onSubmit={(event) => {
         event.preventDefault()
         if (!query.trim() || openingArticle) return
-        onClearOpenError()
+        onClearOpenError?.()
         setSubmitted((current) => ({ query: query.trim(), attempt: (current?.attempt ?? 0) + 1 }))
       }}>
         <TextField autoFocus fullWidth inputRef={queryInput} label="Title or Markdown" size="small"
           value={query} slotProps={{ htmlInput: { maxLength: 200, readOnly: openingArticle } }}
           onKeyDown={(event) => { if (event.key === 'ArrowDown') moveFocus(event) }}
           onChange={(event) => {
-            onClearOpenError()
+            onClearOpenError?.()
             setQuery(event.target.value)
             setSubmitted(null)
           }} />
         <Button type="submit" variant="contained" startIcon={<SearchOutlined />} disabled={!query.trim() || openingArticle}>Search</Button>
       </Stack>
       {openError && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(openError)} Choose a result to try opening it again.</Alert>}
-      {submitted && <SearchResults key={submitted.attempt} workspaceId={workspaceId} query={submitted.query}
+      {submitted && <SearchResults key={submitted.attempt} workspaceId={workspaceId} query={submitted.query} excludeId={excludeId}
         openingArticle={openingArticle} onOpen={onOpen} resultList={resultList} moveFocus={moveFocus} />}
     </DialogContent>
   </Dialog>
@@ -67,13 +72,14 @@ export default function ArticleSearchDialog({ workspaceId, openingArticle, openE
 interface ResultsProps {
   workspaceId: string
   query: string
+  excludeId?: string
   openingArticle: boolean
-  onOpen: (id: string) => void
+  onOpen: (hit: ArticleSearchHit) => void
   resultList: RefObject<HTMLUListElement | null>
   moveFocus: (event: KeyboardEvent) => void
 }
 
-function SearchResults({ workspaceId, query, openingArticle, onOpen, resultList, moveFocus }: ResultsProps) {
+function SearchResults({ workspaceId, query, excludeId, openingArticle, onOpen, resultList, moveFocus }: ResultsProps) {
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) =>
     searchArticles(workspaceId, query, cursor, signal), [workspaceId, query])
   const page = usePagedList<ArticleSearchHit, ArticleSearchPage>(fetchPage)
@@ -81,7 +87,8 @@ function SearchResults({ workspaceId, query, openingArticle, onOpen, resultList,
   const pageAction = useRef<HTMLButtonElement>(null)
   const nextFocusIndex = useRef<number | null>(null)
   const excerptId = useId()
-  const count = page.items.length
+  const items = page.items.filter((hit) => hit.id !== excludeId)
+  const count = items.length
   let message = page.failure ? '' : 'No articles match this search.'
   if (count > 0) message = `${count} ${count === 1 ? 'result' : 'results'} loaded`
   if (page.loading) message = count > 0 ? 'Loading more results…' : 'Searching…'
@@ -107,10 +114,10 @@ function SearchResults({ workspaceId, query, openingArticle, onOpen, resultList,
       {message}
     </Typography>
     {count > 0 && <List ref={resultList} aria-label="Search results" onKeyDown={moveFocus} disablePadding sx={{ mt: 1 }}>
-      {page.items.map((hit) => <Box component="li" key={hit.id} sx={{ mb: 0.5 }}>
+      {items.map((hit) => <Box component="li" key={hit.id} sx={{ mb: 0.5 }}>
         <ListItemButton component="button" type="button" aria-label={`${hit.title}, revision ${hit.revisionVersion}`}
           aria-describedby={`${excerptId}-${hit.id}`} aria-disabled={openingArticle}
-          onClick={() => { if (!openingArticle) onOpen(hit.id) }}
+          onClick={() => { if (!openingArticle) onOpen(hit) }}
           sx={{ width: '100%', display: 'block', borderRadius: 1, overflowWrap: 'anywhere',
             '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: '-2px' } }}>
           <Typography component="span" sx={{ display: 'block', fontWeight: 600 }}>{hit.title}</Typography>
