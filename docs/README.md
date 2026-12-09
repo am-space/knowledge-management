@@ -12,7 +12,7 @@ material.
 | [`knowledge-contracts.md`](knowledge-contracts.md) | Knowledge application inputs, results, HTTP shapes, and errors |
 | [`mcp.md`](mcp.md) | Local MCP client setup, trusted workspace selection, and Article tool schemas |
 | [`local-mode.md`](local-mode.md) | SQLite local profile, capabilities, and limitations |
-| [`workspace-portability.md`](workspace-portability.md) | Workspace export procedure, versioned JSON format, and import conflict rules |
+| [`workspace-portability.md`](workspace-portability.md) | Workspace export and import procedures, versioned JSON format, and conflict rules |
 | [`frontend.md`](frontend.md) | React and Material UI client direction |
 | [`testing.md`](testing.md) | Executable coverage, verification commands, and remaining test boundaries |
 | [`work-tracking.md`](work-tracking.md) | Milestone organization, parent outcome decomposition, delivery issues, and plan lifecycle |

@@ -16,6 +16,12 @@ internal static class WorkspaceProblems
         statusCode: StatusCodes.Status404NotFound,
         extensions: Extensions(context));
 
+    public static IResult ImportDestinationNotEmpty(HttpContext context) => Results.Problem(
+        type: "urn:knowledge:problem:workspace-import-destination-not-empty",
+        title: "The import destination already contains Articles.",
+        statusCode: StatusCodes.Status409Conflict,
+        extensions: Extensions(context));
+
     public static IResult IncompleteExport(HttpContext context, WorkspaceExportFailure failure)
     {
         var detail = failure.Reason switch

@@ -46,6 +46,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ArticleRelationService>();
         services.AddScoped<ArticleSearchService>();
         services.AddScoped<WorkspaceService>();
+        services.AddScoped<WorkspaceImportService>();
         services.AddSingleton(TimeProvider.System);
 
         var providerName = configuration[$"{PersistenceOptions.SectionName}:Provider"]

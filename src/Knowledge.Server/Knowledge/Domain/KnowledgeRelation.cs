@@ -26,7 +26,8 @@ public sealed class KnowledgeRelation
         type == RelatesTo && sourceId.CompareTo(targetId) > 0 ? (targetId, sourceId) : (sourceId, targetId);
 
     internal static KnowledgeRelation Create(
-        Guid workspaceId, Guid sourceId, Guid targetId, string type, Guid actorId, DateTimeOffset createdAt)
+        Guid workspaceId, Guid sourceId, Guid targetId, string type, Guid actorId, DateTimeOffset createdAt,
+        Guid? id = null)
     {
         if (!IsSupported(type) || sourceId == targetId)
         {
@@ -36,7 +37,7 @@ public sealed class KnowledgeRelation
         var (source, target) = OrderEndpoints(type, sourceId, targetId);
         return new KnowledgeRelation
         {
-            Id = Guid.NewGuid(),
+            Id = id ?? Guid.NewGuid(),
             WorkspaceId = workspaceId,
             SourceNodeId = source,
             TargetNodeId = target,

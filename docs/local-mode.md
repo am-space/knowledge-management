@@ -43,6 +43,8 @@ shown in `.env.example`.
   and revision history, and create and list typed relations.
 - Download an owned workspace, including archived Articles and history, using the
   [workspace export API](workspace-portability.md#download-a-workspace).
+- Import a portable workspace file into an empty workspace you own. See the
+  [local import procedure](workspace-portability.md#import-a-workspace-locally).
 
 Start the web client separately with `npm run dev --prefix src/Knowledge.Web`. The tree discovers
 saved Articles from the selected workspace on the server. See [local MCP](mcp.md) to enable the

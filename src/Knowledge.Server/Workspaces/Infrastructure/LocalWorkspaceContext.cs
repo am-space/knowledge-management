@@ -13,4 +13,6 @@ public sealed class LocalWorkspaceContext : IWorkspaceContext, ITrustedActorCont
     public Guid ActorId => OwnerId;
 
     public Guid DefaultWorkspaceId => PersonalWorkspaceId;
+
+    public bool SupportsLocalWorkspaceImport => true;
 }

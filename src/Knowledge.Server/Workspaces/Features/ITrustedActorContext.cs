@@ -6,4 +6,6 @@ public interface ITrustedActorContext
     Guid ActorId { get; }
 
     Guid DefaultWorkspaceId { get; }
+
+    bool SupportsLocalWorkspaceImport => false;
 }

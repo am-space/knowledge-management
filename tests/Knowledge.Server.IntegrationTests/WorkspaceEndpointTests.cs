@@ -357,6 +357,7 @@ public sealed class WorkspaceEndpointTests
             await client.PostAsJsonAsync("/api/workspaces", new { name = "Denied" }),
             await client.GetAsync($"/api/workspaces/{Guid.NewGuid():D}"),
             await client.GetAsync($"/api/workspaces/{Guid.NewGuid():D}/export"),
+            await client.PostAsJsonAsync($"/api/workspaces/{Guid.NewGuid():D}/import", new { formatVersion = 1 }),
         })
         {
             var problem = await AssertProblemAsync(response, HttpStatusCode.Forbidden,

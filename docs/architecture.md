@@ -75,8 +75,8 @@ Article application contracts. The local MCP adapter authorizes its host-selecte
 through the same workspace service used by scoped HTTP requests.
 
 Local mode runs as a standalone store. The owner can download a consistent workspace snapshot
-through the [portability API](workspace-portability.md). The same versioned format defines the
-planned local import into an empty workspace. Synchronization requires a separate decision.
+through the [portability API](workspace-portability.md) and import it into an empty owned
+workspace. Synchronization requires a separate decision.
 
 ## Knowledge rules and planned extensions
 

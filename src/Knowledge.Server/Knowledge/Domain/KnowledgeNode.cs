@@ -92,6 +92,35 @@ public sealed class KnowledgeNode
         return revision;
     }
 
+    internal static KnowledgeNode ImportArticle(
+        Guid? parentId,
+        Guid? initialParentId,
+        KnowledgeNodeStatus status,
+        int structureVersion,
+        Guid createdBy,
+        DateTimeOffset createdAt,
+        IReadOnlyList<KnowledgeRevision> revisions)
+    {
+        var current = revisions[^1];
+        ValidateIdentity(current.NodeId, current.WorkspaceId, createdBy);
+        var node = new KnowledgeNode
+        {
+            Id = current.NodeId,
+            WorkspaceId = current.WorkspaceId,
+            ParentId = parentId,
+            InitialParentId = initialParentId,
+            Status = status,
+            StructureVersion = structureVersion,
+            Type = KnowledgeNodeType.Article,
+            CreatedBy = createdBy,
+            CreatedAt = createdAt,
+            CurrentRevision = current,
+            CurrentRevisionId = current.Id,
+        };
+        node._revisions.AddRange(revisions);
+        return node;
+    }
+
     public Guid Id { get; private set; }
 
     public Guid WorkspaceId { get; private set; }
