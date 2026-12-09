@@ -134,7 +134,8 @@ appear as **Required by** and **Superseded by**. To add a relation, choose its t
 saved Article in the active workspace, then select **Create relation**. Each **Remove** action
 confirms and removes that specific relation. Older loaded links remain visible when a continuation
 fails and can be retried. Duplicate links, directed cycles, and unavailable or archived endpoints
-have distinct feedback. **Refresh relations** reads the latest visible edges.
+have distinct feedback. **Refresh relations** reads the latest visible edges and titles in the same
+page request. Opening a related Article loads its full content.
 
 ### Move, archive, and recovery
 

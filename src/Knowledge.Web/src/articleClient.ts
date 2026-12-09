@@ -72,6 +72,15 @@ export interface ArticleRelation {
   createdBy: string
 }
 
+interface ArticleRelationNeighbor {
+  id: string
+  title: string
+}
+
+export interface ArticleRelationListItem extends ArticleRelation {
+  relatedArticle: ArticleRelationNeighbor
+}
+
 export interface ArticleSearchHit {
   id: string
   workspaceId: string
@@ -153,10 +162,17 @@ export function setArticleStatus(article: ArticleStructure, status: ArticleStatu
     jsonWrite('PUT', { status, expectedStructureVersion: article.structureVersion }, signal))
 }
 
-export function listArticleRelations(workspaceId: string, id: string, cursor: string | null, signal: AbortSignal) {
+export async function listArticleRelations(workspaceId: string, id: string, cursor: string | null, signal: AbortSignal): Promise<Page<ArticleRelationListItem>> {
   const query = new URLSearchParams({ pageSize: '10' })
   if (cursor !== null) query.set('cursor', cursor)
-  return send<Page<ArticleRelation>>(`${articlePath(workspaceId, id)}/relations?${query}`, { signal })
+  const page = await send<Page<ArticleRelation> & { relatedArticles: ArticleRelationNeighbor[] }>(
+    `${articlePath(workspaceId, id)}/relations?${query}`, { signal })
+  const neighbors = new Map(page.relatedArticles.map((article) => [article.id, article]))
+  const items = page.items.map((relation) => {
+    const neighborId = relation.sourceId === id ? relation.targetId : relation.sourceId
+    return { ...relation, relatedArticle: neighbors.get(neighborId) ?? { id: neighborId, title: `Article ${neighborId}` } }
+  })
+  return { items, nextCursor: page.nextCursor }
 }
 
 export function createArticleRelation(article: ArticleStructure, targetId: string, type: ArticleRelationType, signal: AbortSignal) {

@@ -1,8 +1,8 @@
 import { Alert, Box, Button, Divider, Stack, TextField, Typography } from '@mui/material'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import { ArticleTargetPicker, type ArticleTarget } from './ArticleManagementDialog'
-import { createArticleRelation, getArticle, listArticleRelations, removeArticleRelation,
-  type ArticleRelation, type ArticleRelationType, type ArticleStructure } from './articleClient'
+import { createArticleRelation, listArticleRelations, removeArticleRelation,
+  type ArticleRelation, type ArticleRelationListItem, type ArticleRelationType, type ArticleStructure } from './articleClient'
 import { articleManagementError, type RunArticleWrite } from './articleManagement'
 import { normalizeError, type ApiError, type Page } from './httpClient'
 import { usePagedList } from './usePagedList'
@@ -90,18 +90,20 @@ export default function ArticleRelations({ article, disabled, onOpen, onWrite }:
 function RelationList({ workspaceId, id, ...actions }: RelationActions & { workspaceId: string; id: string }) {
   const fetchPage = useCallback((cursor: string | null, signal: AbortSignal) =>
     listArticleRelations(workspaceId, id, cursor, signal), [workspaceId, id])
-  const page = usePagedList<ArticleRelation, Page<ArticleRelation>>(fetchPage)
-  const related = new Map<string, ArticleRelation[]>()
+  const page = usePagedList<ArticleRelationListItem, Page<ArticleRelationListItem>>(fetchPage)
+  const related = new Map<string, { title: string; relations: ArticleRelation[] }>()
   for (const relation of page.items) {
-    const neighbor = relation.sourceId === id ? relation.targetId : relation.sourceId
-    const links = related.get(neighbor)
-    if (links) links.push(relation)
-    else related.set(neighbor, [relation])
+    const { id: neighborId, title } = relation.relatedArticle
+    const group = related.get(neighborId)
+    if (group) {
+      group.title = title
+      group.relations.push(relation)
+    } else related.set(neighborId, { title, relations: [relation] })
   }
   return <>
     {page.items.length > 0 && <Stack component="ul" spacing={1} sx={{ listStyle: 'none', p: 0, m: 0 }}>
-      {[...related].map(([neighbor, relations]) => <RelatedArticle key={neighbor} workspaceId={workspaceId}
-        id={neighbor} relations={relations} {...actions} />)}
+      {[...related].map(([neighbor, group]) => <RelatedArticle key={neighbor}
+        id={neighbor} {...group} {...actions} />)}
     </Stack>}
     {page.loading && <Typography role="status" variant="body2">Loading relations…</Typography>}
     {!page.loading && !page.failure && page.items.length === 0 && <Typography color="text.secondary">No related articles.</Typography>}
@@ -111,30 +113,18 @@ function RelationList({ workspaceId, id, ...actions }: RelationActions & { works
   </>
 }
 
-function RelatedArticle({ workspaceId, id, relations, disabled, onOpen, onRemove }: RelationActions & {
-  workspaceId: string; id: string; relations: ArticleRelation[]
+function RelatedArticle({ id, title, relations, disabled, onOpen, onRemove }: RelationActions & {
+  id: string; title: string; relations: ArticleRelation[]
 }) {
-  const [title, setTitle] = useState<string | null>()
-  useEffect(() => {
-    const controller = new AbortController()
-    void getArticle(workspaceId, id, controller.signal).then((article) => {
-      if (!controller.signal.aborted) setTitle(article.currentRevision.title)
-    }).catch(() => {
-      if (!controller.signal.aborted) setTitle(null)
-    })
-    return () => controller.abort()
-  }, [workspaceId, id])
-
-  const name = title ?? `Article ${id}`
   return <Box component="li" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1, py: 0.5 }}>
-    <Button disabled={disabled} onClick={() => onOpen(id)} sx={{ textAlign: 'left', overflowWrap: 'anywhere' }}>{name}</Button>
+    <Button disabled={disabled} onClick={() => onOpen(id)} sx={{ textAlign: 'left', overflowWrap: 'anywhere' }}>{title}</Button>
     <Stack component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
       {relations.map((relation) => {
         const label = relationLabel(relation)
         return <Stack component="li" key={relation.id} direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ pl: 1 }}>
           <Typography variant="body2">{label}</Typography>
-          <Button size="small" disabled={disabled} aria-label={`Remove relation ${label.toLowerCase()} ${name}`}
-            onClick={() => onRemove(relation.id, label, name)}>Remove</Button>
+          <Button size="small" disabled={disabled} aria-label={`Remove relation ${label.toLowerCase()} ${title}`}
+            onClick={() => onRemove(relation.id, label, title)}>Remove</Button>
         </Stack>
       })}
     </Stack>

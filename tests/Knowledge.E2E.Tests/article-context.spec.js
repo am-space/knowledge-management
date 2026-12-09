@@ -20,6 +20,10 @@ test('manages article context, typed relations, moves and branch recovery while 
   const descendant = await create('Inherited child', article.id)
   const archivedChild = await create('Separately archived child', article.id)
   const articlePath = `${articlesPath}/${article.id}`
+  let neighborReads = 0
+  page.on('request', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === `${articlesPath}/${destination.id}`) neighborReads++
+  })
   const childArchive = await page.request.put(`${articlesPath}/${archivedChild.id}/status`, {
     data: { status: 'archived', expectedStructureVersion: 1 },
   })
@@ -88,6 +92,7 @@ test('manages article context, typed relations, moves and branch recovery while 
   await expect(relations.getByText('Relation removed.')).toBeVisible()
   await expect(relations.getByRole('button', { name: 'Remove relation superseded by Target project' })).toBeVisible()
   await expect(relations.getByRole('button', { name: 'Remove relation depends on Target project' })).toHaveCount(0)
+  expect(neighborReads).toBe(0)
 
   await context.getByRole('button', { name: 'Move article', exact: true }).click()
   await chooseDestination('Choose new parent')

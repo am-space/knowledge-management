@@ -756,7 +756,7 @@ test('refreshes stale article context before moving and preserves the content dr
       if (views++ === 0) return first.promise
       return context(latest, latest.parentId ? [root] : [])
     }
-    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null })
+    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null, relatedArticles: [] })
     if (url.pathname === `${articlePath(personal)}/search`) {
       return json({ items: [searchHit(child), searchHit(distant)], nextCursor: null })
     }
@@ -841,8 +841,12 @@ test('shows relation directions, handles relation conflicts, and navigates to a 
         relations = [...relations, created]
         return json(created, 201)
       }
-      return url.searchParams.has('cursor') ? json({ items: relations.slice(1), nextCursor: null })
-        : json({ items: relations.slice(0, 1), nextCursor: 'next' })
+      const continuation = url.searchParams.has('cursor')
+      return json({
+        items: continuation ? relations.slice(1) : relations.slice(0, 1),
+        nextCursor: continuation ? null : 'next',
+        relatedArticles: (continuation ? [child, sibling] : [sibling]).map(({ id, currentRevision }) => ({ id, title: currentRevision.title })),
+      })
     }
     if (url.pathname === `${articlePath(personal)}/search`) return json({ items: [searchHit(sibling)], nextCursor: null })
     if (url.pathname === `/api/workspaces/${personal.id}/relations/${created.id}` && init?.method === 'DELETE') {
@@ -896,7 +900,7 @@ test('uses recovery metadata for an inherited archive and keeps a blocked draft 
   mockServer((url, init) => {
     if (url.pathname === `${childPath}/context`) return archived ? problem('article-not-found', 404) : context(child, [root])
     if (url.pathname === `${childPath}/recovery`) return json({ ...structure(child), effectiveStatus: archived ? 'archived' : 'active' })
-    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null })
+    if (url.pathname === `${childPath}/relations`) return json({ items: [], nextCursor: null, relatedArticles: [] })
     if (url.pathname === `${articlePath(personal)}/recovery`) {
       const item = archived ? archivedRoot : root
       return json({ items: [{ ...summary(item, true), ...structure(item), effectiveStatus: item.status }], nextCursor: null })
@@ -942,7 +946,7 @@ test('ignores a recovery read superseded by a fresh article context', async () =
       recoverySignal = init?.signal ?? undefined
       return pending.promise
     }
-    if (url.pathname === `${path}/relations`) return json({ items: [], nextCursor: null })
+    if (url.pathname === `${path}/relations`) return json({ items: [], nextCursor: null, relatedArticles: [] })
   })
   render(<App />)
   await openFirst()

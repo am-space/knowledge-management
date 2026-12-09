@@ -22,14 +22,16 @@ public sealed partial class ArticleEndpointTests
         var workspace = $"/api/workspaces/{workspaceId:D}";
         using var other = await ReadJsonAsync(await client.PostAsJsonAsync("/api/workspaces", new { name = "Other" }));
         var otherWorkspace = $"/api/workspaces/{Id(other.RootElement):D}";
-        var a = await CreateArticleAsync(workspace);
-        var b = await CreateArticleAsync(workspace);
-        var foreign = await CreateArticleAsync(otherWorkspace);
+        const string privateMarkdown = "Markdown content stays on the Article read route.";
+        var a = await CreateArticleAsync(workspace, "Article A");
+        var b = await CreateArticleAsync(workspace, "Article B");
+        var foreign = await CreateArticleAsync(otherWorkspace, "Foreign Article");
         var atA = $"{workspace}/articles/{a:D}/relations";
         var atB = $"{workspace}/articles/{b:D}/relations";
 
         using var empty = await ReadJsonAsync(await client.GetAsync(atA));
         Assert.Empty(empty.RootElement.GetProperty("items").EnumerateArray());
+        AssertNeighbors(empty.RootElement);
         Assert.Equal(JsonValueKind.Null, empty.RootElement.GetProperty("nextCursor").ValueKind);
 
         var related = await CreateRelationAsync(atB, a, "relates_to", "undirected");
@@ -40,6 +42,12 @@ public sealed partial class ArticleEndpointTests
         Assert.Equal(a, dependency.Source);
         Assert.Equal(b, dependency.Target);
 
+        using (var renamed = await client.PutAsJsonAsync($"{workspace}/articles/{b:D}",
+            new { title = "Renamed B", contentMarkdown = privateMarkdown, expectedRevisionVersion = 1 }))
+        {
+            Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        }
+
         using var duplicates = await AssertProblemAsync(await PostAsync(atA, b, "relates_to"),
             HttpStatusCode.Conflict, "urn:knowledge:problem:relation-conflict");
         Assert.Equal("duplicate", duplicates.RootElement.GetProperty("reason").GetString());
@@ -49,6 +57,9 @@ public sealed partial class ArticleEndpointTests
 
         using var outgoing = await ReadJsonAsync(await client.GetAsync(atA));
         using var incoming = await ReadJsonAsync(await client.GetAsync(atB));
+        AssertNeighbors(outgoing.RootElement, (b, "Renamed B"));
+        AssertNeighbors(incoming.RootElement, (a, "Article A"));
+        Assert.DoesNotContain(privateMarkdown, outgoing.RootElement.GetRawText(), StringComparison.Ordinal);
         foreach (var (list, directed) in new[] { (outgoing, "outgoing"), (incoming, "incoming") })
         {
             var edges = list.RootElement.GetProperty("items").EnumerateArray()
@@ -61,11 +72,13 @@ public sealed partial class ArticleEndpointTests
 
         using var firstPage = await ReadJsonAsync(await client.GetAsync($"{atA}?pageSize=2"));
         Assert.Equal(2, firstPage.RootElement.GetProperty("items").GetArrayLength());
+        AssertNeighbors(firstPage.RootElement, (b, "Renamed B"));
         var cursor = firstPage.RootElement.GetProperty("nextCursor").GetString();
         Assert.False(string.IsNullOrEmpty(cursor));
         using var lastPage = await ReadJsonAsync(await client.GetAsync($"{atA}?pageSize=2&cursor={cursor}"));
         var last = Assert.Single(lastPage.RootElement.GetProperty("items").EnumerateArray());
         Assert.Equal(Id(outgoing.RootElement.GetProperty("items")[2]), Id(last));
+        AssertNeighbors(lastPage.RootElement, (b, "Renamed B"));
         Assert.Equal(JsonValueKind.Null, lastPage.RootElement.GetProperty("nextCursor").ValueKind);
 
         foreach (var response in new[]
@@ -111,6 +124,7 @@ public sealed partial class ArticleEndpointTests
             "urn:knowledge:problem:article-not-found");
         using var hiddenLinks = await ReadJsonAsync(await client.GetAsync(atA));
         Assert.Empty(hiddenLinks.RootElement.GetProperty("items").EnumerateArray());
+        AssertNeighbors(hiddenLinks.RootElement);
         using var createBlocked = await AssertProblemAsync(await PostAsync(atA, b, "supersedes"), HttpStatusCode.Conflict,
             "urn:knowledge:problem:article-archived");
         using var removeBlocked = await AssertProblemAsync(await client.DeleteAsync($"{workspace}/relations/{related.Id:D}"),
@@ -130,9 +144,19 @@ public sealed partial class ArticleEndpointTests
         Assert.Equal(2, afterRemove.RootElement.GetProperty("items").GetArrayLength());
         Assert.DoesNotContain(afterRemove.RootElement.GetProperty("items").EnumerateArray(), item => Id(item) == related.Id);
 
-        async Task<Guid> CreateArticleAsync(string path)
+        static void AssertNeighbors(JsonElement page, params (Guid Id, string Title)[] expected)
         {
-            using var response = await client.PostAsJsonAsync($"{path}/articles", new { title = "Endpoint", contentMarkdown = "" });
+            var neighbors = page.GetProperty("relatedArticles").EnumerateArray().Select(item =>
+            {
+                Assert.Equal(["id", "title"], item.EnumerateObject().Select(property => property.Name).Order());
+                return (Id(item), item.GetProperty("title").GetString()!);
+            });
+            Assert.Equal(expected, neighbors);
+        }
+
+        async Task<Guid> CreateArticleAsync(string path, string title)
+        {
+            using var response = await client.PostAsJsonAsync($"{path}/articles", new { title, contentMarkdown = privateMarkdown });
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
             using var body = await ReadJsonAsync(response);
             return Id(body.RootElement);

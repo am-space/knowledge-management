@@ -27,7 +27,7 @@ internal static class ArticleRelationQueries
         return result.Single();
     }
 
-    public static async Task<List<ArticleRelation>?> ReadPageAsync(
+    public static async Task<List<ArticleRelationRow>?> ReadPageAsync(
         KnowledgeDbContext dbContext, Guid workspaceId, Guid articleId, int take,
         DateTimeOffset? afterCreatedAt, Guid? afterId, CancellationToken cancellationToken)
     {
@@ -51,14 +51,19 @@ internal static class ArticleRelationQueries
                   AND (r."CreatedAt", r."Id") > ({2}, {3})
             ),
             page AS (
-                SELECT r."Id", r."SourceNodeId", r."TargetNodeId", r."Type", r."CreatedAt", r."CreatedBy"
+                SELECT r."Id", r."SourceNodeId", r."TargetNodeId", r."Type", r."CreatedAt", r."CreatedBy",
+                       r."OtherNodeId", n."CurrentRevisionId"
                 FROM adjacent AS r
                 JOIN "KnowledgeNodes" AS n ON n."WorkspaceId" = r."WorkspaceId" AND n."Id" = r."OtherNodeId"
                 WHERE EXISTS (SELECT 1 FROM subject) AND {{activePath}}
                 ORDER BY r."CreatedAt", r."Id"
                 LIMIT {4}
             )
-            SELECT page.* FROM subject LEFT JOIN page ON TRUE
+            SELECT page."Id", page."SourceNodeId", page."TargetNodeId", page."Type", page."CreatedAt", page."CreatedBy",
+                   page."OtherNodeId", revision."Title" AS "OtherTitle"
+            FROM subject LEFT JOIN page ON TRUE
+            LEFT JOIN "KnowledgeRevisions" AS revision ON revision."WorkspaceId" = {0}
+                AND revision."NodeId" = page."OtherNodeId" AND revision."Id" = page."CurrentRevisionId"
             ORDER BY page."CreatedAt", page."Id"
             """;
         var rows = await dbContext.Database.SqlQueryRaw<ListRow>(sql, workspaceId, articleId,
@@ -68,12 +73,16 @@ internal static class ArticleRelationQueries
             return null;
         }
 
-        return rows.Where(row => row.Id.HasValue).Select(row => new ArticleRelation(
-            row.Id!.Value, workspaceId, row.SourceNodeId!.Value, row.TargetNodeId!.Value, row.Type!,
-            ArticleRelation.DirectionFrom(row.Type!, row.SourceNodeId.Value, articleId),
-            row.CreatedAt!.Value, row.CreatedBy!.Value)).ToList();
+        return rows.Where(row => row.Id.HasValue).Select(row => new ArticleRelationRow(
+            new ArticleRelation(
+                row.Id!.Value, workspaceId, row.SourceNodeId!.Value, row.TargetNodeId!.Value, row.Type!,
+                ArticleRelation.DirectionFrom(row.Type!, row.SourceNodeId.Value, articleId),
+                row.CreatedAt!.Value, row.CreatedBy!.Value),
+            new ArticleRelationNeighbor(row.OtherNodeId!.Value, row.OtherTitle!))).ToList();
     }
 
+    internal sealed record ArticleRelationRow(ArticleRelation Relation, ArticleRelationNeighbor Neighbor);
+
     private sealed record ListRow(Guid? Id, Guid? SourceNodeId, Guid? TargetNodeId, string? Type,
-        DateTimeOffset? CreatedAt, Guid? CreatedBy);
+        DateTimeOffset? CreatedAt, Guid? CreatedBy, Guid? OtherNodeId, string? OtherTitle);
 }
