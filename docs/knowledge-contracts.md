@@ -663,7 +663,7 @@ relation list.
 | Method and path | Request | Success |
 | --- | --- | --- |
 | `POST /api/workspaces/{workspaceId}/articles/{id}/relations` | JSON with `targetId` and `type`. The path Article is the source for directed types. | `201 Created` with a relation object and the exact relation URI in `Location` |
-| `GET /api/workspaces/{workspaceId}/articles/{id}/relations` | Optional `pageSize` (default 50, range 1–100) and opaque `cursor` | `200 OK` with `items` and nullable `nextCursor`. An active Article with no visible links returns an empty page. |
+| `GET /api/workspaces/{workspaceId}/articles/{id}/relations` | Optional `pageSize` (default 50, range 1–100) and opaque `cursor` | `200 OK` with `items`, nullable `nextCursor`, and `relatedArticles`. An active Article with no visible links returns an empty page. |
 | `DELETE /api/workspaces/{workspaceId}/relations/{relationId}` | The exact relation URI returned by create | `204 No Content`, including a repeat after removal |
 
 Relation objects return `id`, `workspaceId`, `sourceId`, `targetId`, `type`, `direction`,
@@ -671,6 +671,10 @@ Relation objects return `id`, `workspaceId`, `sourceId`, `targetId`, `type`, `di
 relative to the Article in the path. On create, directed relations are `outgoing`. On listing,
 they are `outgoing` at the source and `incoming` at the target. A symmetric relation returns
 `undirected` at both endpoints. Endpoint IDs can be opened through the scoped Article routes.
+
+`relatedArticles` contains one `{id, title}` entry per distinct opposite endpoint in the returned
+page. Titles come from the endpoints' current revisions within the same authorized read as the
+visible relations. Both arrays are empty when there are no visible links.
 
 The list returns immediate links ordered by creation time and relation ID, ascending. The same
 page size, Article, workspace, and authorized actor are required to continue. Each request

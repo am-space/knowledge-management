@@ -127,12 +127,14 @@ internal sealed class ArticleRelationService(KnowledgeDbContext dbContext, TimeP
         if (rows.Count > pageSize)
         {
             rows.RemoveAt(pageSize);
-            var last = rows[^1];
+            var last = rows[^1].Relation;
             nextCursor = KeysetPagination.Encode(new CursorState(
                 1, "article-relations", workspace.WorkspaceId, workspace.ActorId, articleId, pageSize, last.CreatedAt, last.Id));
         }
 
-        return new(ArticleRelationResultStatus.Success, Page: new ArticleRelationPage(rows, nextCursor));
+        return new(ArticleRelationResultStatus.Success, Page: new ArticleRelationPage(
+            rows.Select(row => row.Relation).ToList(), nextCursor,
+            rows.Select(row => row.Neighbor).DistinctBy(neighbor => neighbor.Id).ToList()));
     }
 
     private async Task<ArticleRelationResultStatus> CheckEndpointsAsync(
@@ -185,7 +187,10 @@ internal sealed record ArticleRelation(
         type == KnowledgeRelation.RelatesTo ? "undirected" : sourceId == articleId ? "outgoing" : "incoming";
 }
 
-internal sealed record ArticleRelationPage(IReadOnlyList<ArticleRelation> Items, string? NextCursor);
+internal sealed record ArticleRelationNeighbor(Guid Id, string Title);
+
+internal sealed record ArticleRelationPage(
+    IReadOnlyList<ArticleRelation> Items, string? NextCursor, IReadOnlyList<ArticleRelationNeighbor> RelatedArticles);
 
 internal sealed record ArticleRelationResult(
     ArticleRelationResultStatus Status, ArticleRelation? Relation = null, ArticleRelationPage? Page = null,

@@ -3,6 +3,8 @@ interface ProblemDetails {
   title?: string
   errors?: Record<string, string[]>
   currentRevisionVersion?: number
+  currentStructureVersion?: number
+  reason?: string
 }
 
 export class ApiError extends Error {
@@ -12,6 +14,8 @@ export class ApiError extends Error {
     readonly errors: Record<string, string[]> = {},
     readonly currentRevisionVersion?: number,
     readonly problemType?: string,
+    readonly currentStructureVersion?: number,
+    readonly reason?: string,
   ) {
     super(message)
   }
@@ -28,7 +32,7 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, { ...init, signal, headers: { Accept: 'application/json', ...init?.headers } })
-    if (response.ok) return (await response.json()) as T
+    if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T
   } catch (error) {
     if (init?.signal?.aborted) throw error
     if (timeout?.aborted) throw new ApiError('unreachable', 'The request timed out. Please try again.')
@@ -41,7 +45,7 @@ export async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const kind = response.status === 400 ? 'validation' : response.status === 404 ? 'not-found'
     : response.status === 409 ? 'conflict' : response.status === 403 ? 'forbidden' : 'server'
   throw new ApiError(kind, problem?.title ?? `The request failed (${response.status}).`,
-    problem?.errors, problem?.currentRevisionVersion, problem?.type)
+    problem?.errors, problem?.currentRevisionVersion, problem?.type, problem?.currentStructureVersion, problem?.reason)
 }
 
 export function jsonWrite(method: 'POST' | 'PUT', body: object, signal?: AbortSignal): RequestInit {

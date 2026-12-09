@@ -27,7 +27,7 @@ public sealed partial class ArticleMcpTests
         AssertSchema(names["get_context"], ["id"], ["id"], ["ancestors", "article", "hasMoreAncestors"]);
         AssertSchema(names["link_knowledge"], ["id", "targetId", "type"], ["id", "targetId", "type"],
             ["createdAt", "createdBy", "direction", "id", "sourceId", "targetId", "type", "workspaceId"]);
-        AssertSchema(names["get_related_knowledge"], ["cursor", "id", "pageSize"], ["id"], page);
+        AssertSchema(names["get_related_knowledge"], ["cursor", "id", "pageSize"], ["id"], ["items", "nextCursor", "relatedArticles"]);
         AssertSchema(names["get_history"], ["cursor", "id", "pageSize"], ["id"], page);
         Assert.All(tools, tool => Assert.False(tool.ProtocolTool.Annotations?.OpenWorldHint));
         Assert.All(new[] { "get_knowledge", "search_knowledge", "get_context", "get_related_knowledge", "get_history" },
@@ -87,6 +87,9 @@ public sealed partial class ArticleMcpTests
         var incomingLink = Assert.Single(incoming.GetProperty("items").EnumerateArray());
         Assert.Equal(link.GetProperty("id").GetGuid(), incomingLink.GetProperty("id").GetGuid());
         Assert.Equal("incoming", incomingLink.GetProperty("direction").GetString());
+        var neighbor = Assert.Single(incoming.GetProperty("relatedArticles").EnumerateArray());
+        Assert.Equal(childId, neighbor.GetProperty("id").GetGuid());
+        Assert.Equal(Revision(edited).GetProperty("title").GetString(), neighbor.GetProperty("title").GetString());
 
         using var symmetricResponse = await http.PostAsJsonAsync($"{childPath}/relations",
             new { targetId = parentId, type = "relates_to" }, cancellationToken);
@@ -102,6 +105,12 @@ public sealed partial class ArticleMcpTests
         Assert.True(JsonElement.DeepEquals(link, allLinks["depends_on"]));
         Assert.True(JsonElement.DeepEquals(symmetric, allLinks["relates_to"]));
         Assert.Equal("undirected", allLinks["relates_to"].GetProperty("direction").GetString());
+        var neighbors = firstLinks.GetProperty("relatedArticles").EnumerateArray()
+            .Concat(nextLinks.GetProperty("relatedArticles").EnumerateArray())
+            .ToDictionary(item => item.GetProperty("id").GetGuid(), item => item.GetProperty("title").GetString());
+        Assert.Equal(2, neighbors.Count);
+        Assert.Equal("Root", neighbors[parentId]);
+        Assert.Equal("Markdown reference", neighbors[referenceId]);
         Assert.Equal(JsonValueKind.Null, nextLinks.GetProperty("nextCursor").ValueKind);
 
         var history = await MatchAsync($"{childPath}/revisions?pageSize=1", "get_history", ("id", childId), ("pageSize", 1));
