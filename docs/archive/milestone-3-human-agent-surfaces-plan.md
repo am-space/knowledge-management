@@ -3,6 +3,7 @@
 - **Status:** Completed
 - **Parent outcome:** [#34](https://github.com/am-space/knowledge-management/issues/34)
 - **Verification issue:** [#48](https://github.com/am-space/knowledge-management/issues/48)
+- **Completing pull request:** [#63](https://github.com/am-space/knowledge-management/pull/63)
 - **Roadmap:** [Knowledge Core MVP](../backlog/knowledge-core-mvp-plan.md#milestone-3--human-and-agent-surfaces)
 
 ## Delivered outcome
@@ -25,7 +26,8 @@ behavior on which the HTTP, web, and MCP surfaces depend.
 
 `scripts/verify.sh --all` passed locally with 22 backend unit tests, 32 frontend tests,
 145 SQLite and PostgreSQL integration tests, and 6 Chromium tests. The integration results
-include all 9 `ArticleMcpTests` cases.
+include all 9 `ArticleMcpTests` cases. The
+[pull request checks](https://github.com/am-space/knowledge-management/pull/63/checks) record CI verification.
 
 A clean checkout passed `scripts/setup.sh`. The documented startup commands bootstrapped a fresh
 SQLite workspace, and the web proxy listed it. The documented SDK discovery command listed all
