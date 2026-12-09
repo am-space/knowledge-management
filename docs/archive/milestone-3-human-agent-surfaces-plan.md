@@ -1,6 +1,6 @@
 # Milestone 3 — Human and agent surfaces
 
-- **Status:** Completed
+- **Status:** MCP and HTTP workflows verified; web download pending #59.
 - **Parent outcome:** [#34](https://github.com/am-space/knowledge-management/issues/34)
 - **Verification issue:** [#48](https://github.com/am-space/knowledge-management/issues/48)
 - **Completing pull request:** [#63](https://github.com/am-space/knowledge-management/pull/63)
@@ -43,8 +43,8 @@ dependency. A repeat import returned the documented `409` conflict.
 | AC-002 · Full-text search | `ArticleEndpointTests.Search_FindsCurrentContentAndReturnsExactRevisionAcrossEdits` verifies SQLite FTS5 and PostgreSQL search for title and Markdown terms, same-rank ID ordering across pages, excerpts, scoped cursors, archive filtering, and exact historical revision reads after an edit. `ArticleMcpTests` checks matching HTTP and MCP results. [`article-search.spec.js`](../../tests/Knowledge.E2E.Tests/article-search.spec.js) finds and opens a nested body match from the keyboard, with focused continuation and the active workspace applied. |
 | AC-003 · Shared contracts | `ArticleMcpTests.DiscoversAllToolsAndSharesTheArticleWorkflowWithHttp` checks identical success and application problem payloads for both provider fixtures, including missing Articles, stale edits, and invalid links. The workspace cases verify that the host selects scope and that foreign IDs, unowned selections, and membership changes are handled without disclosing foreign content. The separate hosted-profile test verifies that PostgreSQL refuses to enable the local endpoint. |
 | AC-004 · Web and HTTP workflows | Both-provider `ArticleEndpointTests` cover scoped listing, hierarchy/context, archive/recovery, revisions/restore, relations, and search. Chromium runs the workspace/tree flows, keyboard search, revision comparison, and context workflows including typed relations, stale moves, archive, and ancestor-first recovery. The [frontend reference](../frontend.md) describes the delivered interaction and draft behavior. |
-| AC-005 · Portability | The shared Chromium scenario inspects the versioned export of its edited requirement and dependency. `ArticleEndpointTests.WorkspaceImport_RoundTripsExportAndRemapsReferences` runs on both providers and checks exact revisions, parent and audit references, active and removed relations, preserved available IDs, remapped colliding IDs, and repeat-import conflicts. The [portability guide](../workspace-portability.md) documents the interchange format and commands. |
+| AC-005 · Portability | The shared Chromium scenario uses Playwright's `page.request.get()` to verify the versioned HTTP export of its edited requirement and dependency. `ArticleEndpointTests.WorkspaceImport_RoundTripsExportAndRemapsReferences` runs on both providers and checks exact revisions, parent and audit references, active and removed relations, preserved available IDs, remapped colliding IDs, and repeat-import conflicts. The [portability guide](../workspace-portability.md) documents the interchange format and commands. |
 
 The [verification reference](../testing.md#executable-evidence) lists the reusable suites. Hosted
-authentication, vector retrieval, and synchronization are outside this delivery. The browser
-download action is tracked in [#59](https://github.com/am-space/knowledge-management/issues/59).
+authentication, vector retrieval, and synchronization are outside this delivery. Parent #34 and
+Milestone 3 remain open for the browser download check in [#59](https://github.com/am-space/knowledge-management/issues/59).
