@@ -5,7 +5,8 @@ HTTP API, and the web editor share one application process and one SQLite databa
 
 ## Connect a client
 
-Start the server from the repository root with the local MCP endpoint enabled.
+From a fresh checkout, run `scripts/setup.sh` to restore the server, web client, and verification
+dependencies. Then start the server from the repository root with the local MCP endpoint enabled.
 
 ```bash
 LocalMcp__Enabled=true \
@@ -35,6 +36,31 @@ check the connection status and see the tools the server provides.
 [GitHub Copilot CLI MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers#managing-mcp-servers)
 
 Use the `/mcp` URL directly in other native Streamable HTTP clients.
+
+To verify discovery without a Copilot account, run the installed MCP client SDK from the repository
+root in a separate terminal. [MCP TypeScript client](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/clients/connect.md)
+
+```bash
+(
+  cd tests/Knowledge.E2E.Tests
+  node --input-type=module <<'JS'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+
+const client = new Client({ name: 'local-knowledge-check', version: '1.0.0' })
+try {
+  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:5080/mcp')))
+  const { tools } = await client.listTools()
+  console.log(tools.map(tool => tool.name).sort().join('\n'))
+} finally {
+  await client.close()
+}
+JS
+)
+```
+
+The output lists the eight names in [Tool schemas](#tool-schemas). Use
+[`scripts/verify.sh --e2e`](testing.md#verification-lanes) to exercise tool calls and Chromium
+together against an isolated SQLite workspace.
 
 Start the web client in a second terminal to see the same Articles.
 

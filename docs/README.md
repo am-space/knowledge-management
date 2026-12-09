@@ -51,3 +51,5 @@ Start new decisions from [`adr/template.md`](adr/template.md).
   Article workflow, parent exit evidence, and completion record
 - [`milestone-2-navigation-workspaces-plan.md`](archive/milestone-2-navigation-workspaces-plan.md) —
   verified server-backed Article navigation, workspace isolation, and upgrade compatibility
+- [`milestone-3-human-agent-surfaces-plan.md`](archive/milestone-3-human-agent-surfaces-plan.md) —
+  verified local human and agent workflows, provider contracts, and workspace portability
