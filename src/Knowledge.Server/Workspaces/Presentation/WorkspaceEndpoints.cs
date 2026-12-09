@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Knowledge.Server.Knowledge.Presentation;
 using Knowledge.Server.Workspaces.Features;
 using Microsoft.Extensions.Primitives;
@@ -16,6 +17,13 @@ public static class WorkspaceEndpoints
         workspaces.MapPut("/{workspaceId}", RenameAsync);
         workspaces.MapGet("/{workspaceId}/export", ExportAsync)
             .Produces<WorkspaceExportDocument>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+        workspaces.MapPost("/{workspaceId}/import", ImportAsync)
+            .Accepts<WorkspaceExportDocument>("application/json")
+            .Produces<WorkspaceImportSummary>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -151,6 +159,53 @@ public static class WorkspaceEndpoints
         {
             ["workspaceId"] = ["Workspace ID must be a canonical lowercase hyphenated UUID."],
         });
+
+    private static async Task<IResult> ImportAsync(
+        string workspaceId,
+        WorkspaceImportService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!TryParseCanonicalId(workspaceId, out var id))
+        {
+            return InvalidId(context);
+        }
+
+        var workspace = await service.AuthorizeAsync(id, cancellationToken);
+        if (workspace is null)
+        {
+            return WorkspaceProblems.NotFound(context);
+        }
+
+        WorkspaceExportDocument? document;
+        try
+        {
+            document = await WorkspaceImportJson.ReadAsync(context.Request.Body, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            document = null;
+        }
+
+        if (document is null)
+        {
+            return InvalidImport(context, new("document", "Supply a workspace export document with the required fields and field types."));
+        }
+
+        var result = await service.ImportAsync(workspace, document, cancellationToken);
+        return result.Status switch
+        {
+            WorkspaceImportStatus.Imported => Results.Ok(result.Summary),
+            WorkspaceImportStatus.Invalid => InvalidImport(context, result.Error!),
+            WorkspaceImportStatus.NotFound => WorkspaceProblems.NotFound(context),
+            WorkspaceImportStatus.DestinationNotEmpty => WorkspaceProblems.ImportDestinationNotEmpty(context),
+            _ => throw new InvalidOperationException($"Unexpected workspace import status '{result.Status}'."),
+        };
+    }
+
+    private static IResult InvalidImport(HttpContext context, WorkspaceImportError error) => ArticleProblems.Validation(
+        context, new Dictionary<string, string[]>(StringComparer.Ordinal) { [error.Field] = [error.Message] });
 
     private static bool TryParseCanonicalId(string value, out Guid id) =>
         Guid.TryParseExact(value, "D", out id) &&

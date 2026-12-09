@@ -76,9 +76,6 @@ archived endpoints and the separate records of previously removed relations.
 
 ## Import identity and conflict rules
 
-The [import delivery](https://github.com/am-space/knowledge-management/issues/47) implements this
-policy. The export route is available now.
-
 1. Select an existing workspace you own. To import into a new workspace, create it first using the
    normal workspace API. The destination must contain zero Articles, including archived Articles.
    A nonempty destination returns a conflict. The destination's ID, name, and owner come from the
@@ -107,6 +104,42 @@ policy. The export route is available now.
    import makes a repeat into the same workspace conflict. A valid empty file is a repeatable
    no-op in an empty workspace. Importing the same file into another empty workspace creates an
    independent copy under the same collision rules.
+
+## Import a workspace locally
+
+Create an empty workspace, then send the export file to `POST /api/workspaces/{workspaceId}/import`.
+Use the destination ID returned by workspace creation in the second command.
+
+```bash
+base_url=http://localhost:5080
+curl --fail-with-body --show-error \
+  --json '{"name":"Imported project"}' "$base_url/api/workspaces"
+
+curl --fail-with-body --show-error \
+  --json @workspace.json "$base_url/api/workspaces/$destination_id/import"
+```
+
+A successful request returns `200 OK` with `workspaceId`, `articleCount`, `revisionCount`,
+`structureChangeCount`, and `relationCount`. The `remappedArticleCount`, `remappedRevisionCount`,
+and `remappedRelationCount` fields count ID replacements. In a copy within one installation, the
+source IDs are already in use. UUID links in Markdown still contain the original IDs after a remap.
+Search indexes rebuild from the saved current revisions inside the import transaction.
+
+The import expects JSON with the version 1 field names, types, and required fields, including
+nullable fields. It rejects duplicate or unknown object properties. Request and memory limits from
+the local HTTP host apply to the file.
+
+| Response | Meaning and recovery |
+| --- | --- |
+| `400 validation` | The document or destination ID is invalid. The `errors` field identifies the affected collection or field. Correct the file or regenerate it and retry. |
+| `403 workspace-access-denied` | The request requires a trusted local actor. |
+| `404 workspace-not-found` | The requested workspace is unavailable to the caller. Select a workspace you own. |
+| `409 workspace-import-destination-not-empty` | The destination contains at least one Article, including archived Articles. Create another empty workspace to import a new copy. |
+| `500` | A persistence failure aborts the transaction. The response includes a trace ID for diagnosis. Once the failure is resolved, retry the same file against the same empty destination. |
+
+After import, open the destination workspace to inspect visible Articles. Use the recovery API to
+inspect archived branches and restore them when needed. A valid empty file remains a repeatable
+no-op for an empty destination. Keep the original file until the imported content is verified.
 
 ## Worked example
 
