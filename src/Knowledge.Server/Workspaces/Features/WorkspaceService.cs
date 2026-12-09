@@ -121,17 +121,22 @@ public sealed class WorkspaceService(
 
     public async Task<WorkspaceInfo?> GetAsync(
         Guid workspaceId,
+        CancellationToken cancellationToken = default) =>
+        await FindOwnedWorkspaceAsync(workspaceId, GetActorId(), cancellationToken);
+
+    internal async Task<WorkspaceExportResult> ExportAsync(
+        Guid workspaceId,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
-        return await OwnedWorkspaces(actorId)
-            .Where(workspace => workspace.Id == workspaceId)
-            .Select(workspace => new WorkspaceInfo(
-                workspace.Id,
-                workspace.Name,
-                workspace.CreatedAt,
-                workspace.CreatedBy))
-            .SingleOrDefaultAsync(cancellationToken);
+        var result = await WorkspaceExportReader.ReadAsync(
+            dbContext, token => FindOwnedWorkspaceAsync(workspaceId, actorId, token), cancellationToken);
+        if (result.Document?.FindArticleWithInvalidRevisionSequence() is Guid articleId)
+        {
+            return new(Failure: new(articleId, WorkspaceExportFailureReason.InvalidRevisionSequence));
+        }
+
+        return result;
     }
 
     public async Task<AuthorizedWorkspaceContext?> AuthorizeSelectionAsync(
@@ -190,6 +195,19 @@ public sealed class WorkspaceService(
             WorkspaceResultStatus.Updated,
             current with { Name = normalizedName });
     }
+
+    private Task<WorkspaceInfo?> FindOwnedWorkspaceAsync(
+        Guid workspaceId,
+        Guid actorId,
+        CancellationToken cancellationToken) =>
+        OwnedWorkspaces(actorId)
+            .Where(workspace => workspace.Id == workspaceId)
+            .Select(workspace => new WorkspaceInfo(
+                workspace.Id,
+                workspace.Name,
+                workspace.CreatedAt,
+                workspace.CreatedBy))
+            .SingleOrDefaultAsync(cancellationToken);
 
     private IQueryable<Workspace> OwnedWorkspaces(Guid actorId) =>
         dbContext.Workspaces.AsNoTracking()

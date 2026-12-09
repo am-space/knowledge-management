@@ -73,6 +73,129 @@ public sealed class WorkspaceEndpointTests
     }
 
     [Fact]
+    public async Task WorkspaceExport_DownloadsVersionedJsonWithExactMarkdown()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        using var created = await client.PostAsJsonAsync("/api/workspaces", new { name = "Project" });
+        using var workspace = await ReadJsonAsync(created);
+        var id = workspace.RootElement.GetProperty("id").GetGuid();
+        var path = $"/api/workspaces/{id:D}";
+        const string markdown = "# Café 🌲\r\n\r\n- Exact  \n";
+        using var added = await client.PostAsJsonAsync($"{path}/articles", new { title = "Readme", contentMarkdown = markdown });
+        Assert.Equal(HttpStatusCode.Created, added.StatusCode);
+        using var article = await ReadJsonAsync(added);
+
+        using var response = await client.GetAsync($"{path}/export");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal($"workspace-{id:D}.json", response.Content.Headers.ContentDisposition?.FileName);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var json = await ReadJsonAsync(response);
+        var export = json.RootElement;
+        Assert.Equal(new[] { "articles", "formatVersion", "relations", "revisions", "structureChanges", "workspace" },
+            export.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(1, export.GetProperty("formatVersion").GetInt32());
+        Assert.True(JsonElement.DeepEquals(workspace.RootElement, export.GetProperty("workspace")));
+        var exportedArticle = Assert.Single(export.GetProperty("articles").EnumerateArray());
+        Assert.Equal(article.RootElement.GetProperty("id").GetGuid(), exportedArticle.GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, exportedArticle.GetProperty("parentId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, exportedArticle.GetProperty("initialParentId").ValueKind);
+        var revision = Assert.Single(export.GetProperty("revisions").EnumerateArray());
+        Assert.Equal(exportedArticle.GetProperty("currentRevisionId").GetGuid(), revision.GetProperty("id").GetGuid());
+        Assert.Equal(markdown, revision.GetProperty("contentMarkdown").GetString());
+    }
+
+    [Fact]
+    public async Task WorkspaceExport_ReportsMissingCurrentRevisionWithoutSendingAnAttachment()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}";
+        using var created = await client.PostAsJsonAsync($"{path}/articles", new
+        {
+            title = "Incomplete article",
+            contentMarkdown = "Private draft",
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var article = await ReadJsonAsync(created);
+        var articleId = article.RootElement.GetProperty("id").GetGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "CurrentRevisionId" = NULL
+                WHERE "Id" = {articleId} AND "WorkspaceId" = {workspaceId}
+                """);
+        }
+
+        using var response = await client.GetAsync($"{path}/export");
+        using var problem = await AssertProblemAsync(response, HttpStatusCode.Conflict,
+            "urn:knowledge:problem:workspace-export-incomplete");
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.Equal("An Article is missing its current revision.", problem.RootElement.GetProperty("detail").GetString());
+        Assert.Equal(articleId, problem.RootElement.GetProperty("articleId").GetGuid());
+        Assert.DoesNotContain("Private draft", problem.RootElement.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkspaceExport_ReportsHierarchyReferencesToAnUnsupportedNode(bool historicReferenceOnly)
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        var workspaceId = LocalWorkspaceContext.PersonalWorkspaceId;
+        var path = $"/api/workspaces/{workspaceId:D}";
+        using var createdParent = await client.PostAsJsonAsync($"{path}/articles", new { title = "Parent", contentMarkdown = "" });
+        Assert.Equal(HttpStatusCode.Created, createdParent.StatusCode);
+        using var parent = await ReadJsonAsync(createdParent);
+        var parentId = parent.RootElement.GetProperty("id").GetGuid();
+        using var createdChild = await client.PostAsJsonAsync($"{path}/articles", new
+        {
+            title = "Child",
+            contentMarkdown = "",
+            parentId = historicReferenceOnly ? (Guid?)null : parentId,
+        });
+        Assert.Equal(HttpStatusCode.Created, createdChild.StatusCode);
+        using var child = await ReadJsonAsync(createdChild);
+        var childId = child.RootElement.GetProperty("id").GetGuid();
+        if (historicReferenceOnly)
+        {
+            var parentPath = $"{path}/articles/{childId:D}/parent";
+            using var moveUnderParent = await client.PutAsJsonAsync(parentPath, new { parentId, expectedStructureVersion = 1 });
+            Assert.Equal(HttpStatusCode.OK, moveUnderParent.StatusCode);
+            using var moveToRoot = await client.PutAsJsonAsync(parentPath, new
+            {
+                parentId = (Guid?)null,
+                expectedStructureVersion = 2,
+            });
+            Assert.Equal(HttpStatusCode.OK, moveToRoot.StatusCode);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KnowledgeDbContext>();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "KnowledgeNodes" SET "Type" = 'Folder'
+                WHERE "Id" = {parentId} AND "WorkspaceId" = {workspaceId}
+                """);
+        }
+
+        using var response = await client.GetAsync($"{path}/export");
+        using var problem = await AssertProblemAsync(response, HttpStatusCode.Conflict,
+            "urn:knowledge:problem:workspace-export-incomplete");
+        Assert.Null(response.Content.Headers.ContentDisposition);
+        Assert.Equal("An Article's hierarchy or structure history references a node outside the export.",
+            problem.RootElement.GetProperty("detail").GetString());
+        Assert.Equal(childId, problem.RootElement.GetProperty("articleId").GetGuid());
+    }
+
+    [Fact]
     public async Task WorkspaceRoutes_DenyNonownersWithoutDisclosingWorkspace()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -103,6 +226,10 @@ public sealed class WorkspaceEndpointTests
             var get = await AssertProblemAsync(await client.GetAsync($"/api/workspaces/{id:D}"),
                 HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
             Assert.DoesNotContain("Foreign name", get.RootElement.GetRawText(), StringComparison.Ordinal);
+            using var export = await client.GetAsync($"/api/workspaces/{id:D}/export");
+            using var exportProblem = await AssertProblemAsync(export,
+                HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
+            Assert.False(exportProblem.RootElement.TryGetProperty("articles", out _));
             await AssertProblemAsync(await client.PutAsJsonAsync(
                     $"/api/workspaces/{id:D}", new { name = "Attempt" }),
                 HttpStatusCode.NotFound, "urn:knowledge:problem:workspace-not-found");
@@ -132,6 +259,9 @@ public sealed class WorkspaceEndpointTests
         var invalidId = await AssertProblemAsync(await client.GetAsync("/api/workspaces/invalid"),
             HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
         Assert.True(invalidId.RootElement.GetProperty("errors").TryGetProperty("workspaceId", out _));
+        using var invalidExport = await AssertProblemAsync(await client.GetAsync("/api/workspaces/invalid/export"),
+            HttpStatusCode.BadRequest, "urn:knowledge:problem:validation");
+        Assert.True(invalidExport.RootElement.GetProperty("errors").TryGetProperty("workspaceId", out _));
         foreach (var query in new[] { "pageSize=0", "pageSize=101", "pageSize=x",
                      "pageSize=1&pageSize=2", "cursor=", "cursor=x", "cursor=x&cursor=y" })
         {
@@ -226,6 +356,7 @@ public sealed class WorkspaceEndpointTests
             await client.GetAsync("/api/workspaces?cursor=x&cursor=y"),
             await client.PostAsJsonAsync("/api/workspaces", new { name = "Denied" }),
             await client.GetAsync($"/api/workspaces/{Guid.NewGuid():D}"),
+            await client.GetAsync($"/api/workspaces/{Guid.NewGuid():D}/export"),
         })
         {
             var problem = await AssertProblemAsync(response, HttpStatusCode.Forbidden,

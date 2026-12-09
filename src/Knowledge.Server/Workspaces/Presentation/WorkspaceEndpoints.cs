@@ -14,6 +14,12 @@ public static class WorkspaceEndpoints
         workspaces.MapPost("/", CreateAsync);
         workspaces.MapGet("/{workspaceId}", GetAsync);
         workspaces.MapPut("/{workspaceId}", RenameAsync);
+        workspaces.MapGet("/{workspaceId}/export", ExportAsync)
+            .Produces<WorkspaceExportDocument>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
         return endpoints;
     }
 
@@ -110,6 +116,33 @@ public static class WorkspaceEndpoints
             WorkspaceResultStatus.NotFound => WorkspaceProblems.NotFound(context),
             _ => throw UnexpectedStatus(result.Status),
         };
+    }
+
+    private static async Task<IResult> ExportAsync(
+        string workspaceId,
+        WorkspaceService service,
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!TryParseCanonicalId(workspaceId, out var id))
+        {
+            return InvalidId(context);
+        }
+
+        var result = await service.ExportAsync(id, cancellationToken);
+        if (result.Failure is { } failure)
+        {
+            return WorkspaceProblems.IncompleteExport(context, failure);
+        }
+
+        if (result.Document is null)
+        {
+            return WorkspaceProblems.NotFound(context);
+        }
+
+        context.Response.Headers.ContentDisposition = $"attachment; filename=\"workspace-{id:D}.json\"";
+        return Results.Ok(result.Document);
     }
 
     private static IResult InvalidId(HttpContext context) => ArticleProblems.Validation(

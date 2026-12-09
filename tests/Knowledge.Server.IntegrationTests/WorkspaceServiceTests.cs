@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Knowledge.Server.IntegrationTests;
 
-public sealed class WorkspaceServiceTests
+public sealed partial class WorkspaceServiceTests
 {
     [Theory]
     [InlineData(PersistenceProvider.Sqlite)]

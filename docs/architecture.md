@@ -74,9 +74,9 @@ Both profiles preserve stable identifiers, revision behavior, workspace ownershi
 Article application contracts. The local MCP adapter authorizes its host-selected workspace
 through the same workspace service used by scoped HTTP requests.
 
-Local mode is not an offline replica of the server profile. Export/import is planned for initial
-portability and is not yet implemented. Synchronization and cross-database conflict resolution
-require a separate decision.
+Local mode runs as a standalone store. The owner can download a consistent workspace snapshot
+through the [portability API](workspace-portability.md). The same versioned format defines the
+planned local import into an empty workspace. Synchronization requires a separate decision.
 
 ## Knowledge rules and planned extensions
 
