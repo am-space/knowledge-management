@@ -5,6 +5,7 @@
 - **Workflow verification:** [#48](https://github.com/am-space/knowledge-management/issues/48) ·
   [PR #63](https://github.com/am-space/knowledge-management/pull/63)
 - **Web download:** [#59](https://github.com/am-space/knowledge-management/issues/59)
+- **Completing pull request:** [#64](https://github.com/am-space/knowledge-management/pull/64)
 - **Roadmap:** [Knowledge Core MVP](../backlog/knowledge-core-mvp-plan.md#milestone-3--human-and-agent-surfaces)
 
 ## Delivered outcome
@@ -32,6 +33,7 @@ include all 9 `ArticleMcpTests` cases. The
 
 After adding the browser download in #59, `scripts/verify.sh --all` passed locally with 22 backend
 unit tests, 37 frontend tests, 145 SQLite and PostgreSQL integration tests, and 7 Chromium tests.
+[PR #64 checks](https://github.com/am-space/knowledge-management/pull/64/checks)
 
 A clean checkout passed `scripts/setup.sh`. The documented startup commands bootstrapped a fresh
 SQLite workspace, and the web proxy listed it. The documented SDK discovery command listed all
