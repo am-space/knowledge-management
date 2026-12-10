@@ -40,6 +40,11 @@ owned workspaces. When loaded names repeat, their IDs distinguish the options. C
 adds it to the picker so the user can choose when to switch. Renaming updates the label and preserves
 the current Article or draft.
 
+Use **Download workspace export** to save the selected workspace as a versioned JSON file. The
+action shows progress while the server assembles and sends the file. Switching workspaces cancels
+a pending export, and the download leaves the Article and its draft in place.
+[Workspace portability](workspace-portability.md#download-a-workspace)
+
 On startup the workspace list supplies the authorized default ID. The browser may remember the
 last workspace ID and validates it through its workspace route before listing roots. If the
 remembered workspace is unavailable or its ID is malformed, the user must choose a workspace or

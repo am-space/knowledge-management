@@ -41,8 +41,9 @@ shown in `.env.example`.
   [scoped HTTP API](knowledge-contracts.md#article-revision-history).
 - Connect an MCP client to create, read, edit, and search Articles, explore ancestor context
   and revision history, and create and list typed relations.
-- Download an owned workspace, including archived Articles and history, using the
-  [workspace export API](workspace-portability.md#download-a-workspace).
+- Choose **Download workspace export** in the web workspace picker to save an owned workspace,
+  including archived Articles and history. The same export is available through HTTP.
+  [Workspace export](workspace-portability.md#download-a-workspace)
 - Import a portable workspace file into an empty workspace you own. See the
   [local import procedure](workspace-portability.md#import-a-workspace-locally).
 

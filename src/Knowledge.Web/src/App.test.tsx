@@ -91,6 +91,31 @@ function deferredResponse() {
   return { promise, resolve }
 }
 
+function exportResponse(workspace: Workspace, body: BodyInit, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="workspace-${workspace.id}.json"`,
+    },
+  })
+}
+
+function mockDownloads() {
+  const url = 'blob:http://localhost/workspace-export'
+  const create = vi.fn<(blob: Blob) => string>().mockReturnValue(url)
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = create
+    static revokeObjectURL = revoke
+  })
+  const downloads: { url: string; filename: string }[] = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ url: this.href, filename: this.download })
+  })
+  return { url, downloads, create, revoke }
+}
+
 const button = (name: string) => screen.getByRole('button', { name })
 const activeWorkspace = () => screen.getByRole('combobox', { name: 'Active workspace' })
 const switchTo = (workspace: Workspace) => fireEvent.change(activeWorkspace(), { target: { value: workspace.id } })
@@ -143,7 +168,7 @@ async function openFirst() {
 }
 
 beforeEach(() => localStorage.clear())
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 test('discovers roots and children in the server default with unavailable browser storage', async () => {
   localStorage.setItem('knowledge.localArticleIds', JSON.stringify([missingId]))
@@ -178,6 +203,7 @@ test.each(['invalid', 'missing', 'forbidden', 'offline'])('handles a %s remember
   const messages = { invalid: /remembered workspace ID is invalid/, missing: /Workspace not found/,
     forbidden: /Workspace access denied/, offline: /server could not be reached/ }
   expect(await screen.findByRole('alert')).toHaveTextContent(messages[failure as keyof typeof messages])
+  expect(screen.queryByRole('button', { name: 'Download workspace export' })).not.toBeInTheDocument()
   expect(fetchMock.mock.calls.some(([url]) => url === articlePath(personal))).toBe(false)
   if (failure === 'offline') {
     online = true
@@ -234,6 +260,134 @@ test('loads workspace continuations, distinguishes duplicate names, and creates 
     [`/api/workspaces/${personal.id}`, 'PUT', { name: 'Renamed' }],
     ['/api/workspaces', 'POST', { name: 'Analysis' }],
   ])
+})
+
+test('downloads the selected workspace attachment once and releases its object URL', async () => {
+  const { url, downloads, create, revoke } = mockDownloads()
+  const deferred = deferredResponse()
+  const path = `/api/workspaces/${research.id}/export`
+  const fetchMock = mockServer((request) => {
+    if (request.pathname === path) return deferred.promise
+  })
+  render(<App />)
+  await row('First article')
+  switchTo(research)
+  await row('Research article')
+  click('Download workspace export')
+  const pending = button('Preparing workspace export…')
+  expect(pending).toBeDisabled()
+  fireEvent.click(pending)
+  expect(fetchMock.mock.calls.filter(([request]) => String(request).endsWith('/export')).map(([request]) => request)).toEqual([path])
+  expect(downloads).toEqual([])
+
+  const exportJson = '{"formatVersion":1,"workspace":{"name":"Research 雪"}}\n'
+  await act(async () => deferred.resolve(exportResponse(research, exportJson)))
+  expect(downloads).toEqual([{ url, filename: `workspace-${research.id}.json` }])
+  expect(await create.mock.calls[0][0].text()).toBe(exportJson)
+  expect(button('Download workspace export')).toBeEnabled()
+  await waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(url))
+})
+
+test.each([
+  {
+    status: 404,
+    type: 'workspace-not-found',
+    title: 'Workspace not found.',
+    detail: 'The selected workspace is unavailable.',
+  },
+  {
+    status: 409,
+    type: 'workspace-export-incomplete',
+    title: 'The workspace export is incomplete.',
+    detail: 'An Article is missing its current revision.',
+    articleId: root.id,
+  },
+])('shows the export Problem Details for $status without downloading', async ({ status, type, title, detail, articleId }) => {
+  const { create } = mockDownloads()
+  mockServer((url) => {
+    if (url.pathname === `/api/workspaces/${personal.id}/export`) {
+      return problem(type, status, { title, detail, articleId })
+    }
+  })
+  render(<App />)
+  await row('First article')
+  click('Download workspace export')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(title)
+  expect(alert).toHaveTextContent(detail)
+  if (articleId) expect(alert).toHaveTextContent(`Affected Article ${articleId}`)
+  expect(create).not.toHaveBeenCalled()
+  expect(button('Download workspace export')).toBeEnabled()
+})
+
+test('does not save a partial response or an interrupted attachment body', async () => {
+  const { create } = mockDownloads()
+  const interruptedBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"formatVersion":'))
+      controller.error(new TypeError('Connection closed'))
+    },
+  })
+  const responses = [
+    exportResponse(personal, '{"formatVersion":', 206),
+    exportResponse(personal, interruptedBody),
+  ]
+  mockServer((url) => {
+    if (url.pathname === `/api/workspaces/${personal.id}/export`) return responses.shift()
+  })
+  render(<App />)
+  await row('First article')
+  click('Download workspace export')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server did not return a workspace export file.')
+  click('Download workspace export')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server could not be reached.')
+  expect(create).not.toHaveBeenCalled()
+})
+
+test('rejects malformed JSON in a successful export and downloads the unchanged file on retry', async () => {
+  const { create, downloads, revoke, url } = mockDownloads()
+  const exportJson = '{\r\n  "formatVersion": 1,\r\n  "workspace": {"name": "Personal 雪"}\r\n}\r\n'
+  const responses = [
+    exportResponse(personal, '{"formatVersion":1,"workspace":'),
+    exportResponse(personal, exportJson),
+  ]
+  mockServer((request) => {
+    if (request.pathname === `/api/workspaces/${personal.id}/export`) return responses.shift()
+  })
+  render(<App />)
+  await row('First article')
+  click('Download workspace export')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server returned an unreadable response.')
+  expect(downloads).toEqual([])
+  expect(create).not.toHaveBeenCalled()
+
+  expect(button('Download workspace export')).toBeEnabled()
+  click('Download workspace export')
+  await waitFor(() => expect(downloads).toEqual([{ url, filename: `workspace-${personal.id}.json` }]))
+  expect(await create.mock.calls[0][0].text()).toBe(exportJson)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(url))
+})
+
+test('cancels the download when the selected workspace changes', async () => {
+  const { create } = mockDownloads()
+  const deferred = deferredResponse()
+  let signal: AbortSignal | undefined
+  mockServer((url, init) => {
+    if (url.pathname === `/api/workspaces/${personal.id}/export`) {
+      signal = init?.signal ?? undefined
+      return deferred.promise
+    }
+  })
+  render(<App />)
+  await row('First article')
+  click('Download workspace export')
+  switchTo(research)
+  await row('Research article')
+  expect(signal?.aborted).toBe(true)
+  await act(async () => deferred.resolve(exportResponse(personal, '{"formatVersion":1}')))
+  expect(create).not.toHaveBeenCalled()
+  expect(button('Download workspace export')).toBeEnabled()
 })
 
 test('keeps pages on child continuation failure, retries the cursor and restarts a rejected cursor', async () => {

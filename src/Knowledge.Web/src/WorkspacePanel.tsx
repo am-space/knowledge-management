@@ -1,6 +1,7 @@
 import { Alert, Button, Stack, TextField, Typography } from '@mui/material'
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, normalizeError, type ApiError } from './httpClient'
+import WorkspaceExportButton from './WorkspaceExportButton'
 import { createWorkspace, renameWorkspace, type Workspace } from './workspaceClient'
 
 interface Props {
@@ -94,6 +95,7 @@ export default function WorkspacePanel(props: Props) {
     <Stack direction="row" flexWrap="wrap" gap={1}>
       <Button ref={createButton} onClick={() => begin()} aria-expanded={editing && !form.workspace} aria-disabled={editing}>New workspace</Button>
       <Button ref={renameButton} onClick={() => begin(active)} aria-expanded={editing && Boolean(form.workspace)} aria-disabled={editing} disabled={!active}>Rename workspace</Button>
+      {active && <WorkspaceExportButton key={active.id} workspaceId={active.id} />}
     </Stack>
     {form && <Stack spacing={1} component="form" aria-label={form.workspace ? `Rename ${form.workspace.name}` : 'New workspace'}
       onSubmit={(event) => { event.preventDefault(); void save() }}>
