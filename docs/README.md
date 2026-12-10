@@ -29,6 +29,7 @@ material.
 - [`ADR-0008`](adr/0008-article-structure-and-relation-audit.md) — Article structure versions, archive visibility, and relation audit
 - [`ADR-0009`](adr/0009-versioned-workspace-portability.md) — versioned workspace export and import identity rules
 - [`ADR-0010`](adr/0010-closed-relation-type-set.md) — closed set of typed relations with defined change signals (proposed)
+- [`ADR-0011`](adr/0011-knowledge-layers-as-node-attribute.md) — knowledge layers as an immutable node attribute with layer extensions (proposed)
 
 Start new decisions from [`adr/template.md`](adr/template.md).
 
