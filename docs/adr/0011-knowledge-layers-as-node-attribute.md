@@ -44,7 +44,7 @@ Rules by layer:
 | Concern | Core | Input | Output |
 | --- | --- | --- | --- |
 | Parent | Subject tree as today | None; grouped by source and source path, ordered by received time | Own output tree: another output node or none, organized by purpose and channel |
-| Revisions | Living; new revision per accepted change | Exactly one revision; update and content restore are rejected | New revision per rebuild or edit |
+| Revisions | Living; new revision per accepted change | Exactly one revision once sealed; update and content restore are rejected (records may be revised until sealed, see ADR-0012) | New revision per rebuild or edit |
 | Correction | New revision | New input node that supersedes the previous one | New revision, or rebuild |
 | Archive | As today | Allowed for visibility; never deletes or edits | As today |
 | Extension record | None now | Source reference, source version, received time, reliability, content hashes, optional attachment reference | Build composition of the current revision |
@@ -116,12 +116,12 @@ layer, and tool arguments may filter by it.
   core Articles. Writing output accepts an optional composition.
 - The portable export format adds the layer, extension records, and compositions in a new format
   version, remapping node and revision IDs. Import of earlier versions treats all nodes as `core`.
-- Attachments for input material need a storage decision — database blobs or a workspace file
-  store with content addressing — before original files can be kept.
+- Input kinds, sealing, storage of originals, and extracted content are decided in
+  [ADR-0012](0012-input-material.md).
 - Workspaces that imitate layers with tree roots, such as a root named for inputs, need a
   one-time conversion once the input layer ships.
-- Source registration, intake runs, and their reports remain separate design work. This decision
-  fixes only where their per-snapshot data lives.
+- Source registration and the intake analyzer remain separate design work. This decision fixes
+  only where per-snapshot data lives.
 
 ## Alternatives considered
 
