@@ -43,7 +43,7 @@ Rules by layer:
 
 | Concern | Core | Input | Output |
 | --- | --- | --- | --- |
-| Parent | Subject tree as today | None; grouped by source and source path, ordered by received time | Optional core node chosen by purpose; none means the workspace-level output list |
+| Parent | Subject tree as today | None; grouped by source and source path, ordered by received time | Own output tree: another output node or none, organized by purpose and channel |
 | Revisions | Living; new revision per accepted change | Exactly one revision; update and content restore are rejected | New revision per rebuild or edit |
 | Correction | New revision | New input node that supersedes the previous one | New revision, or rebuild |
 | Archive | As today | Allowed for visibility; never deletes or edits | As today |
@@ -53,11 +53,12 @@ Rules by layer:
 
 An output node answers two separate questions, and each has its own place:
 
-- **Where a reader finds it** is the parent: the core subject whose question the output answers.
-  Output built from several branches is placed by purpose, not by provenance. When creating
-  output, the system may suggest the lowest common ancestor of the composition's nodes; a
-  suggestion that is a root means no parent, and the output appears in the workspace-level output
-  list. Moving output changes only where it is shown, never its staleness.
+- **Where a reader finds it** is the parent in the output layer's own tree. An output node's
+  parent is another output node or none; it is never a core or input node, and a core node never
+  has an output child. Output is organized by purpose and channel — publications, reviews, a
+  video series — which rarely matches the subject structure of core. Output that only groups
+  other output, such as a channel folder, is an output node without a composition. Moving output
+  changes only where it is shown, never its staleness.
 - **What it was built from** is the build composition: a list of node and exact revision pairs,
   recorded with each output revision together with the time and producer of the build. Producers
   — typically agents — already know which revisions they read, so recording them adds no manual
@@ -90,9 +91,13 @@ output.
 
 ### Reads
 
-Tree listings show core and output nodes, each marked with its layer; input is listed by source
-and time. Search defaults to core and output, returns each match's layer, and accepts a layer
-filter that includes input. MCP results carry the layer, and tool arguments may filter by it.
+Each layer has its own view: the core subject tree, the output tree, and input grouped by source
+and source path and ordered by received time. A core node's view also lists the output built
+from it or from its descendants, computed from the composition index; the core node stores no
+reference to that output. Context and child listings stay within one layer, so an agent reading
+core context never receives output as accepted knowledge. Search defaults to core, returns each
+match's layer, and accepts a layer filter that includes output and input. MCP results carry the
+layer, and tool arguments may filter by it.
 
 ## Consequences
 
@@ -101,7 +106,7 @@ filter that includes input. MCP results carry the layer, and tool arguments may 
 - Derived material stays out of the relation graph however many nodes it uses, while staleness
   remains revision-exact.
 - Layer invariants are enforced in the application services and backed by database checks where
-  providers allow: a null parent for input, a core parent for output, an extension record only for
+  providers allow: a null parent for input, a parent of the same layer for core and output, an extension record only for
   its layer, and no second revision for an input node.
 - The build composition needs its own table keyed by output revision, with composite foreign keys
   that keep referenced nodes and revisions in the same workspace, and an index by referenced node
@@ -132,10 +137,14 @@ filter that includes input. MCP results carry the layer, and tool arguments may 
   and break the rule that core never rests on output. Freezing creates new material instead.
 - **Input metadata as columns on the node.** Simpler queries, but adds nullable columns that are
   meaningless for most nodes and grows with each source type.
-- **Output outside the tree.** Keeps the tree pure, but readers could reach output only through
-  search, although output is the material written to be read.
-- **Parent chosen by provenance.** Output built from several branches has no single source branch,
-  and a summary would move whenever its composition changed.
+- **Output in the core tree, placed by the subject it answers.** Readers find a summary next to
+  its topic, but context and child listings would mix derived material with accepted knowledge,
+  and output organized by channel, such as a video series or a banner, has no natural subject.
+  Output built from several branches would also need a placement rule.
+- **Output without any tree.** Keeps core pure, but readers could reach output only through search
+  or the composition index, although output is the material written to be read.
+- **A stored topic reference on each output.** Duplicates what the composition index already
+  computes and goes stale when the composition changes.
 - **Derivation edges or a subtree link instead of a composition.** Covered in ADR-0010: per-source
   edges flood the graph, and a subtree link marks output stale for changes it never used.
 
