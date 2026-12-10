@@ -4,9 +4,9 @@
 
 In the web client, choose an owned workspace in **Active workspace**, then select **Download
 workspace export**. The browser saves the server's attachment as `workspace-{workspaceId}.json`.
-The button shows **Preparing workspace export…** until the response is ready. Switching workspaces
-cancels a pending export. The file contains saved workspace data, and any unsaved Article draft
-stays in the editor.
+The button shows **Preparing workspace export…** while the browser receives and checks the JSON.
+Switching workspaces cancels a pending export. The file contains saved workspace data, and any
+unsaved Article draft stays in the editor.
 
 If export fails, the web client shows the server's reason and leaves the download action available
 to retry. An incomplete export also identifies the affected Article by its UUID.

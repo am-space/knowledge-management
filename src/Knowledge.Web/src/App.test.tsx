@@ -344,6 +344,31 @@ test('does not save a partial response or an interrupted attachment body', async
   expect(create).not.toHaveBeenCalled()
 })
 
+test('rejects malformed JSON in a successful export and downloads the unchanged file on retry', async () => {
+  const { create, downloads, revoke, url } = mockDownloads()
+  const exportJson = '{\r\n  "formatVersion": 1,\r\n  "workspace": {"name": "Personal 雪"}\r\n}\r\n'
+  const responses = [
+    exportResponse(personal, '{"formatVersion":1,"workspace":'),
+    exportResponse(personal, exportJson),
+  ]
+  mockServer((request) => {
+    if (request.pathname === `/api/workspaces/${personal.id}/export`) return responses.shift()
+  })
+  render(<App />)
+  await row('First article')
+  click('Download workspace export')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The server returned an unreadable response.')
+  expect(downloads).toEqual([])
+  expect(create).not.toHaveBeenCalled()
+
+  expect(button('Download workspace export')).toBeEnabled()
+  click('Download workspace export')
+  await waitFor(() => expect(downloads).toEqual([{ url, filename: `workspace-${personal.id}.json` }]))
+  expect(await create.mock.calls[0][0].text()).toBe(exportJson)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(url))
+})
+
 test('cancels the download when the selected workspace changes', async () => {
   const { create } = mockDownloads()
   const deferred = deferredResponse()

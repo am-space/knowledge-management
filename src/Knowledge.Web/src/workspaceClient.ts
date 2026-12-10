@@ -41,6 +41,8 @@ export function getWorkspaceExport(id: string, signal: AbortSignal) {
 
     const blob = await response.blob()
     if (blob.size === 0) throw new ApiError('server', 'The server returned an empty workspace export file.')
+    // A completed HTTP body can still contain truncated JSON. Keep the original bytes for download.
+    JSON.parse(await blob.text())
     return { blob, filename }
   })
 }

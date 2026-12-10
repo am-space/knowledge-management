@@ -32,7 +32,7 @@ include all 9 `ArticleMcpTests` cases. The
 [pull request checks](https://github.com/am-space/knowledge-management/pull/63/checks) record CI verification.
 
 After adding the browser download in #59, `scripts/verify.sh --all` passed locally with 22 backend
-unit tests, 37 frontend tests, 145 SQLite and PostgreSQL integration tests, and 7 Chromium tests.
+unit tests, 38 frontend tests, 145 SQLite and PostgreSQL integration tests, and 7 Chromium tests.
 [PR #64 checks](https://github.com/am-space/knowledge-management/pull/64/checks)
 
 A clean checkout passed `scripts/setup.sh`. The documented startup commands bootstrapped a fresh
