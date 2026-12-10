@@ -13,10 +13,10 @@ The knowledge model distinguishes three layers with different rules:
 - **Input** is material stored as received: external documents and facts, snapshots taken from
   tracked sources, session records, and test-run results. Input never changes after it is
   written; a correction or a newer source version is new material. Input records its source,
-  received time, and reliability, and may keep the original file. It is ordered as a stream by
-  date and source and does not live in the subject tree.
-- **Output** is material assembled from core for reading or publication. It may be rebuilt. When
-  output is used — published or relied on by a session or decision — a frozen copy enters input.
+  received time, and reliability, and may keep the original file.
+- **Output** is material assembled from core for reading or publication, such as a summary or a
+  strategy page. It may be rebuilt. When output is used — published or relied on by a session or
+  decision — a frozen copy enters input.
 
 Flows go one way: core rests on input, output rests on core and may quote input, and core never
 rests on output. All three layers must share identity, relations, search, history, and export in
@@ -24,9 +24,10 @@ one workspace; splitting them into separate systems would break staleness signal
 provenance.
 
 Today every node is an Article in the core tree. [ADR-0010](0010-closed-relation-type-set.md)
-defines `basis` (core → input) and `derived_from` (to an exact revision), which need a layer to
-validate against. Source tracking and intake need a place for source identity, version, and
-content hashes. This decision must be made before the input layer and intake ship.
+defines `basis` (core → input), which needs a layer to validate against, and records derivation
+as a build composition stored with the derived material rather than as relations. Source
+tracking and intake need a place for source identity, version, and content hashes. This decision
+must be made before the input layer and intake ship.
 
 ## Decision
 
@@ -42,42 +43,74 @@ Rules by layer:
 
 | Concern | Core | Input | Output |
 | --- | --- | --- | --- |
-| Parent | Subject tree as today | None; listed as a stream by received time and source | None; listed by what it is derived from |
-| Revisions | Living; new revision per accepted change | Exactly one revision; update and content restore are rejected | Revisions while a draft |
+| Parent | Subject tree as today | None; grouped by source and source path, ordered by received time | Optional core node chosen by purpose; none means the workspace-level output list |
+| Revisions | Living; new revision per accepted change | Exactly one revision; update and content restore are rejected | New revision per rebuild or edit |
 | Correction | New revision | New input node that supersedes the previous one | New revision, or rebuild |
 | Archive | As today | Allowed for visibility; never deletes or edits | As today |
-| Extension record | None now | Source reference, source version, received time, reliability, content hashes, optional attachment reference | Optional production record (what was used and how) |
+| Extension record | None now | Source reference, source version, received time, reliability, content hashes, optional attachment reference | Build composition of the current revision |
 
-Relation rules by layer, in addition to [ADR-0010](0010-closed-relation-type-set.md):
+### Output placement and build composition
+
+An output node answers two separate questions, and each has its own place:
+
+- **Where a reader finds it** is the parent: the core subject whose question the output answers.
+  Output built from several branches is placed by purpose, not by provenance. When creating
+  output, the system may suggest the lowest common ancestor of the composition's nodes; a
+  suggestion that is a root means no parent, and the output appears in the workspace-level output
+  list. Moving output changes only where it is shown, never its staleness.
+- **What it was built from** is the build composition: a list of node and exact revision pairs,
+  recorded with each output revision together with the time and producer of the build. Producers
+  — typically agents — already know which revisions they read, so recording them adds no manual
+  work.
+
+Composition entries reference core or input nodes in the same workspace and are immutable with
+their output revision. The output is **stale** when any recorded revision is no longer its node's
+current revision, or when a recorded node is archived or superseded. The reverse question "which
+output uses this node" is answered by an index derived from compositions; it is a rebuildable
+projection, not stored relations. An output revision without a composition is marked **basis not
+recorded** instead of being treated as fresh. There is no coarse fallback such as tracking a whole
+subtree.
+
+### Relations by layer
+
+In addition to [ADR-0010](0010-closed-relation-type-set.md):
 
 - A relation from a core node to an output node is rejected for every type except `relates_to`.
   Navigation links are allowed; reliance is not.
 - `depends_on` and `refines` connect core nodes. A core statement rests on input only through
   `basis`.
 - `basis` requires a core source and an input target.
-- `derived_from` requires an output source; its target is a revision of a core or input node.
 - An input node can be the source only of `supersedes` to an earlier input node from the same
   source, and of `relates_to`. Input does not depend on anything.
+- Output rests on other material only through its build composition.
 
-Freezing output into input creates a new input node whose content is the exact output revision
-and whose extension record names that output node and revision. The output node stays output.
+Freezing output into input creates a new input node whose content is the exact output revision and
+whose extension record names that output node, revision, and composition. The output node stays
+output.
 
-Default reads stay compatible: tree listings show core only, as they do now. Search covers all
-layers in the workspace, returns each match's layer, and accepts a layer filter. MCP results carry
-the layer, and tool arguments may filter by it.
+### Reads
+
+Tree listings show core and output nodes, each marked with its layer; input is listed by source
+and time. Search defaults to core and output, returns each match's layer, and accepts a layer
+filter that includes input. MCP results carry the layer, and tool arguments may filter by it.
 
 ## Consequences
 
-- One identity and relation model serves all layers, so `basis`, `derived_from`, staleness, and
-  search work across layers without unions or polymorphic endpoints.
+- One identity and relation model serves all layers, so `basis`, staleness, and search work
+  across layers without unions or polymorphic endpoints.
+- Derived material stays out of the relation graph however many nodes it uses, while staleness
+  remains revision-exact.
 - Layer invariants are enforced in the application services and backed by database checks where
-  providers allow: a null parent unless the layer is `core`, an extension record only for its
-  layer, and no second revision for an input node.
+  providers allow: a null parent for input, a core parent for output, an extension record only for
+  its layer, and no second revision for an input node.
+- The build composition needs its own table keyed by output revision, with composite foreign keys
+  that keep referenced nodes and revisions in the same workspace, and an index by referenced node
+  for the reverse lookup.
 - HTTP and MCP representations gain an additive `layer` field. Creating input or output nodes
   through the generic create operation requires an explicit layer; omitting it keeps creating
-  core Articles.
-- The portable export format adds the layer and extension records in a new format version.
-  Import of earlier versions treats all nodes as `core`.
+  core Articles. Writing output accepts an optional composition.
+- The portable export format adds the layer, extension records, and compositions in a new format
+  version, remapping node and revision IDs. Import of earlier versions treats all nodes as `core`.
 - Attachments for input material need a storage decision — database blobs or a workspace file
   store with content addressing — before original files can be kept.
 - Workspaces that imitate layers with tree roots, such as a root named for inputs, need a
@@ -99,10 +132,16 @@ the layer, and tool arguments may filter by it.
   and break the rule that core never rests on output. Freezing creates new material instead.
 - **Input metadata as columns on the node.** Simpler queries, but adds nullable columns that are
   meaningless for most nodes and grows with each source type.
+- **Output outside the tree.** Keeps the tree pure, but readers could reach output only through
+  search, although output is the material written to be read.
+- **Parent chosen by provenance.** Output built from several branches has no single source branch,
+  and a summary would move whenever its composition changed.
+- **Derivation edges or a subtree link instead of a composition.** Covered in ADR-0010: per-source
+  edges flood the graph, and a subtree link marks output stale for changes it never used.
 
 ## Related documentation
 
 - [ADR-0008: Article structure and relation audit](0008-article-structure-and-relation-audit.md)
 - [ADR-0010: Closed set of typed relations](0010-closed-relation-type-set.md)
-- [Conceptual database schema](../database-schema.md)
 - [ADR-0009: Versioned workspace portability](0009-versioned-workspace-portability.md)
+- [Conceptual database schema](../database-schema.md)
