@@ -11,8 +11,8 @@ The knowledge model distinguishes three layers with different rules:
 - **Core** is accepted knowledge organized in a subject tree. Living nodes receive new revisions;
   decisions and other accepted nodes will follow approval lifecycles.
 - **Input** is material stored as received: external documents and facts, snapshots taken from
-  tracked sources, session records, and test-run results. Input never changes after it is
-  written; a correction or a newer source version is new material. Input records its source,
+  tracked sources, session records, and test-run results. Input never changes once it is
+  sealed; a correction or a newer source version is new material. Input records its source,
   received time, and reliability, and may keep the original file.
 - **Output** is material assembled from core for reading or publication, such as a summary or a
   strategy page. It may be rebuilt. When output is used — published or relied on by a session or
@@ -43,11 +43,11 @@ Rules by layer:
 
 | Concern | Core | Input | Output |
 | --- | --- | --- | --- |
-| Parent | Subject tree as today | None; grouped by source and source path, ordered by received time | Own output tree: another output node or none, organized by purpose and channel |
+| Parent | Subject tree as today | None; grouped by source, then by path for snapshots or by date for records and run results | Own output tree: another output node or none, organized by purpose and channel |
 | Revisions | Living; new revision per accepted change | Exactly one revision once sealed; update and content restore are rejected (records may be revised until sealed, see ADR-0012) | New revision per rebuild or edit |
 | Correction | New revision | New input node that supersedes the previous one | New revision, or rebuild |
 | Archive | As today | Allowed for visibility; never deletes or edits | As today |
-| Extension record | None now | Source reference, source version, received time, reliability, content hashes, optional attachment reference | Build composition of the current revision |
+| Extension record | None now | Kind, source, locator, source version, storage mode, received time, reliability, content hashes (ADR-0012) | Build composition of the current revision |
 
 ### Output placement and build composition
 
@@ -91,8 +91,8 @@ output.
 
 ### Reads
 
-Each layer has its own view: the core subject tree, the output tree, and input grouped by source
-and source path and ordered by received time. A core node's view also lists the output built
+Each layer has its own view: the core subject tree, the output tree, and input grouped by source,
+then by path or date. A core node's view also lists the output built
 from it or from its descendants, computed from the composition index; the core node stores no
 reference to that output. Context and child listings stay within one layer, so an agent reading
 core context never receives output as accepted knowledge. Search defaults to core, returns each
@@ -107,7 +107,7 @@ layer, and tool arguments may filter by it.
   remains revision-exact.
 - Layer invariants are enforced in the application services and backed by database checks where
   providers allow: a null parent for input, a parent of the same layer for core and output, an extension record only for
-  its layer, and no second revision for an input node.
+  its layer, and no new revision for a sealed input node.
 - The build composition needs its own table keyed by output revision, with composite foreign keys
   that keep referenced nodes and revisions in the same workspace, and an index by referenced node
   for the reverse lookup.
