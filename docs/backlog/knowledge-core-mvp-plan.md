@@ -2,16 +2,20 @@
 
 - **Status:** Backlog
 - **Date:** 2026-08-30
+- **Revised:** 2026-12-12 — personal MVP through Milestone 6; hosted profile after the MVP
 - **Owner:** Project maintainers
 
 ## Intended outcome
 
-Deliver a usable knowledge management product that runs locally with SQLite, can be deployed for
-multiple users with PostgreSQL, and exposes the same knowledge behavior to humans through the web
-client and to agents through MCP.
+Deliver a usable personal knowledge management product that runs locally with SQLite and exposes
+the same knowledge behavior to humans through the web client and to agents through MCP. The MVP
+must give a reason to keep knowledge in the system instead of plain files: material knows its
+level and status, changes signal what became doubtful or stale, and accepted knowledge rests on
+immutable input with recorded provenance.
 
-The MVP establishes the knowledge core. Semantic vector retrieval, AI consistency analysis, and
-automatic knowledge maintenance remain later capabilities built on top of this foundation.
+The hosted multi-user profile, change review, and node rules follow the MVP. Semantic vector
+retrieval, AI consistency analysis, and automatic knowledge maintenance remain later capabilities
+built on top of this foundation. PostgreSQL provider parity is maintained throughout.
 
 ## Product principles
 
@@ -31,7 +35,11 @@ automatic knowledge maintenance remain later capabilities built on top of this f
 | Milestone 1 | First local vertical slice: personal workspace and revisioned article editing | [Archived plan](../archive/milestone-1-article-plan.md) |
 | Milestone 2 | Reliable local navigation and personal workspaces | [Archived plan](../archive/milestone-2-navigation-workspaces-plan.md) |
 | Milestone 3 | Complete human and agent surfaces: web workspace, HTTP, MCP, and portability | [Completion record](../archive/milestone-3-human-agent-surfaces-plan.md) |
-| Milestone 4 | Hosted multi-user profile with authentication, membership, and deployment | This roadmap |
+| Milestone 4 | Node levels, statuses, and traceability | This roadmap |
+| Milestone 5 | Change signals and the output layer | This roadmap |
+| Milestone 6 | Input layer and tracked sources | This roadmap |
+| Milestone 7 | Change review and node rules (after the MVP) | This roadmap |
+| Milestone 8 | Hosted multi-user profile with authentication, membership, and deployment (after the MVP) | This roadmap |
 
 GitHub milestones and issues track delivery status. This backlog roadmap retains future scope.
 The archived plans above record delivery evidence for Milestones 0–3.
@@ -175,7 +183,97 @@ get_history
 - Export/import round trips representative workspace data without losing revision or relation
   integrity.
 
-## Milestone 4 — Hosted multi-user profile
+## Milestone 4 — Node levels, statuses, and traceability
+
+### Outcome
+
+Every node states what it is and whether it is accepted, and requirements trace to goals and
+scenarios through structure instead of prose.
+
+### Features
+
+- Node level as an attribute independent of the tree: scenario, goal, requirement, decision,
+  specification, question, rule, or none.
+- Human-set statuses per level, such as proposed, accepted, rejected, replaced, and withdrawn,
+  with audit; the system never changes a status.
+- The `refines` relation from [ADR-0010](../adr/0010-closed-relation-type-set.md), with endpoints
+  validated by level: goal → scenario, requirement → goal.
+- A one-line summary per node for compact agent context.
+- Revision provenance: manual edit, MCP, import, intake, or restore.
+- HTTP, MCP, web, and portable-export support for the new fields as additive contract changes.
+
+### Exit criteria
+
+- Levels, statuses, and `refines` behave identically on SQLite and PostgreSQL and through HTTP and
+  MCP.
+- A requirement base can replace textual "refines" fields with relations and query unrefined
+  requirements and goals.
+- Export and import round-trip levels, statuses, summaries, and provenance.
+
+## Milestone 5 — Change signals and the output layer
+
+### Outcome
+
+A change visibly marks what depends on it, and derived material shows when it is stale.
+
+### Features
+
+- Revision change kinds: editorial, refinement, and refutation.
+- Computed marks that never change status or content: check basis, quarantine, review, replaced,
+  and stale.
+- Deterministic propagation: `depends_on` by change kind, `refines` when the target is rejected,
+  replaced, or withdrawn, and `supersedes` to the replaced node's descendants.
+- Deterministic impact traversal and a workspace integrity report.
+- The layer attribute from [ADR-0011](../adr/0011-knowledge-layers-as-node-attribute.md) with
+  `core` and `output`: an own output tree, a build composition per output revision, stale and
+  "basis not recorded" marks, and output built from a core node or its descendants listed on that
+  node.
+- Core → output relations limited to `relates_to`; context, child listings, and default search
+  stay within core.
+
+### Exit criteria
+
+- Changing a node marks exactly the dependents defined by the relation rules, on both providers.
+- An output built from a composition becomes stale when a composed revision is superseded, and is
+  fresh again after a rebuild.
+- Marks, compositions, and layers are exposed through HTTP and MCP and round-trip through export.
+
+## Milestone 6 — Input layer and tracked sources
+
+### Outcome
+
+Accepted knowledge rests on immutable input with recorded provenance, and an existing Markdown and
+git knowledge base can be brought in through intake.
+
+### Features
+
+- The `input` layer and kinds from [ADR-0012](../adr/0012-input-material.md): snapshot, record, run
+  result, and frozen output; records editable until sealed.
+- Sources with type, address, path filter, storage mode, and extraction setting.
+- Deliberate snapshots: idempotent by source, locator, and content hash; a newer snapshot of the
+  same locator supersedes the previous one and marks core nodes resting on it with check basis.
+- Storage modes `inline`, `file_store`, and `reference` (git repository, commit, path, and blob
+  hash), with an "original unavailable" state.
+- The `basis` relation (core → input) and extracted text as a rebuildable search representation.
+- Freezing used output into input.
+- Agent-facing operations an intake analyzer needs to create snapshots and records; the analyzer
+  itself is a client designed separately.
+
+### Exit criteria
+
+- A pilot intake of a git-based Markdown knowledge base produces snapshots without copying the
+  repository, and core nodes can rest on them through `basis`.
+- Re-running intake for unchanged material creates nothing; a relevant change produces a
+  superseding snapshot and check-basis marks.
+- Input, sources, and compositions survive export and import with the file store included.
+
+## Milestone 7 — Change review and node rules (after the MVP)
+
+- Session change sets that group agent edits to core.
+- Per-change review and approval based on authority.
+- Rules attached to nodes and inherited along the tree, delivered to agents with context.
+
+## Milestone 8 — Hosted multi-user profile (after the MVP)
 
 - Select and implement the authentication approach.
 - Add account lifecycle and authenticated principals.
@@ -213,11 +311,19 @@ workspace-scoped persistence queries are required regardless of whether RLS is l
 - Real-time collaborative editing.
 - PostgreSQL row-level security.
 - Local/server synchronization and offline collaboration.
-- Large relation taxonomies and user-defined relation types.
+- Relation types beyond the closed set of [ADR-0010](../adr/0010-closed-relation-type-set.md),
+  and user-defined relation types.
+- The hosted multi-user profile, change review, and node rules (Milestones 7 and 8).
+- Publication references for output published to external systems.
+- Binary output material such as images and rendered pages.
 
 ## Decisions required before affected milestones
 
-- Authentication provider and account lifecycle before Milestone 4.
+- Node levels, per-level statuses, and status transitions before Milestone 4.
+- Revision change kinds and mark semantics before Milestone 5.
+- A consistency issue model before contradictions are recorded.
+- File store layout, source registration, and the intake analyzer contract before Milestone 6.
+- Authentication provider and account lifecycle before Milestone 8.
 - Audit/version semantics before deferred hierarchy moves, status transitions, and relation changes.
 - Markdown editor dependency before the complete Milestone 3 editor experience.
 - Import conflict and trust model before portability ships.
@@ -225,9 +331,10 @@ workspace-scoped persistence queries are required regardless of whether RLS is l
 
 ## Definition of MVP done
 
-The MVP is complete when Milestones 0 through 4 and the deferred knowledge-core scope meet their exit
-criteria, the same knowledge model is usable through local SQLite and hosted PostgreSQL profiles,
-core human and MCP workflows are verified,
-documentation reflects the resulting behavior, and deferred AI/vector/synchronization features are
-not required for normal knowledge work.
+The MVP is complete when Milestones 0 through 6 and the deferred knowledge-core scope meet their exit
+criteria, the knowledge model is usable through the local SQLite profile with equivalent behavior
+verified on PostgreSQL, core human and MCP workflows are verified, an existing personal knowledge
+base can be brought in through intake, documentation reflects the resulting behavior, and deferred
+AI/vector/synchronization features are not required for normal knowledge work. Milestones 7 and 8
+follow the MVP.
 
